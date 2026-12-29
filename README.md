@@ -1,0 +1,59 @@
+# Zestrel
+
+Low-latency remote desktop for Windows, macOS and Linux, made for gaming and remote work.
+
+Every computer runs the same app, which can both host and connect. Sign in, and every computer on your account is there.
+Connections go straight from one computer to the other and are encrypted end to end, with no ports to open.
+
+> **Zestrel is in early development and can't be used yet.** The groundwork and a latency test exist. Accounts,
+> streaming and file copying don't.
+
+## Planned
+
+| Feature | Status |
+|---|---|
+| Workspace, API skeleton, latency test | Done |
+| Accounts, a live list of your computers, and the interface design | Next |
+| Windows hosting, including the login screen and admin prompts | Planned |
+| Gaming: sound, controllers, raw mouse input, high refresh rates | Planned |
+| Copying files in both directions | Planned |
+| Linux hosting | Planned |
+| Installers and automatic updates | Planned |
+| macOS hosting | Planned |
+
+Connecting *from* Windows, macOS and Linux is planned from the start.
+
+## Latency
+
+In the first test, a 1080p frame took **4.2 ms** at the median from the screen changing to being ready on the viewer's GPU.
+That is one PC talking to itself with an NVIDIA GPU, so a real network and the monitor add to it.
+[docs/latency.md](docs/latency.md) has the details, including what went wrong.
+
+## How it fits together
+
+| Part | Folder | What it does |
+|---|---|---|
+| Desktop app | `apps/desktop` | The app on every computer, drawn with [GPUI](https://www.gpui.rs) |
+| Server | `apps/server` | A JSON API for accounts and devices, with [Actix](https://actix.rs) and MySQL |
+| Protocol | `crates/protocol` | Messages the two share |
+| Brand | `crates/brand` | Product name and app ID |
+
+The server only introduces computers to each other. [iroh](https://www.iroh.computer) will connect them directly, falling
+back to a self-hosted relay when a network blocks that.
+
+## Building
+
+You need Rust (the toolchain is pinned in `rust-toolchain.toml`), [just](https://just.systems), and Docker for the
+development database. Windows also needs the MSVC C++ build tools. On Debian and Ubuntu, `just linux-deps` installs the
+system libraries.
+
+```sh
+just dev-server   # the API at http://127.0.0.1:8080/api/, with its database
+just dev          # the desktop app
+just ci           # every check
+just latency      # the latency test: Windows, an NVIDIA GPU, and FFmpeg's development files in FFMPEG_DIR
+```
+
+`just` lists every command. The API's settings are described in
+[apps/server/.env.example](apps/server/.env.example). The development database lives in memory, so `just db-down` empties
+it.
