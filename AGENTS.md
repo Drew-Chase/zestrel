@@ -21,6 +21,7 @@ an account and introduces them to each other. See [README.md](README.md).
 | `zestrel_relay` | `apps/relay` | Relay for connections that can't be direct, built on iroh-relay | The owner's server |
 | `zestrel_hosting` | `crates/hosting` | Restarts the server and the relay after an upload | The owner's server |
 | website | `website` | Static page for zestrel.app, Vite and Tailwind | The owner's web host |
+| `zestrel_client` | `crates/client` | How the app talks to the API, also used by the API's tests | Everywhere |
 | `zestrel_protocol` | `crates/protocol` | Messages shared by the API and the apps | Everywhere |
 | `zestrel_brand` | `crates/brand` | Product name and app ID | Everywhere |
 | `latency` | `spikes/latency` | Throwaway latency test, its own workspace | Windows |
@@ -34,9 +35,14 @@ Key facts:
 - **Key dependencies:** `gpui-kit` (UI), `actix-web`, `sqlx` (MySQL), `tokio`.
 - **Target platform(s):** Windows and Linux hosts first, macOS hosts last. The viewer runs on all three.
 - **Data / formats / protocols:** JSON over HTTP between app and API. Peer-to-peer messages don't exist yet.
-- **Status:** early scaffolding. Decided but not built: iroh for connections (its relay exists,
+- **Accounts:** a row in `devices` is a signed-in computer, and deleting it signs it out. Each holds a random token (only
+  its hash is stored) and proves its ed25519 key at sign-in. Presence lives in the API's memory, so there can be only one
+  API process.
+- **Friends:** a friendship gives access to nothing. Each computer is shared with each friend one by one, in `shares`.
+  Whoever builds connections must check ownership or `shares` for every session.
+- **Status:** accounts, the live list and friends work. Decided but not built: iroh for connections (its relay exists,
   nothing uses it yet), GPU encoding, a Windows service for the login screen, file copying in both
-  directions, email verification over SMTP, video in a native child window on the GPUI
+  directions, video in a native child window on the GPUI
   window, and a congestion controller of our own (see [docs/latency.md](docs/latency.md)).
   The look is settled, see [docs/design.md](docs/design.md): follow it in the app and on the website.
   Undecided: FFmpeg or the systems' own encoders, code signing, the license, pricing.

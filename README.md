@@ -5,16 +5,17 @@ Low-latency remote desktop for Windows, macOS and Linux, made for gaming and rem
 Every computer runs the same app, which can both host and connect. Sign in, and every computer on your account is there.
 Connections go straight from one computer to the other and are encrypted end to end, with no ports to open.
 
-> **Zestrel is in early development and can't be used yet.** The groundwork and a latency test exist. Accounts,
-> streaming and file copying don't.
+> **Zestrel is in early development and can't be used yet.** Accounts, the list of
+> your computers and sharing with friends work. Connecting to a computer and copying files don't yet.
 
 ## Planned
 
 | Feature | Status |
 |---|---|
 | Workspace, API skeleton, latency test | Done |
-| Accounts, a live list of your computers, and the interface design | Next |
-| Windows hosting, including the login screen and admin prompts | Planned |
+| Accounts, a live list of your computers, and the interface design | Done |
+| Friends: choose which of your computers each may use | Done, except connecting |
+| Windows hosting, including the login screen and admin prompts | Next |
 | Gaming: sound, controllers, raw mouse input, high refresh rates | Planned |
 | Copying files in both directions | Planned |
 | Linux hosting | Planned |
@@ -34,9 +35,10 @@ That is one PC talking to itself with an NVIDIA GPU, so a real network and the m
 | Part | Folder | What it does |
 |---|---|---|
 | Desktop app | `apps/desktop` | The app on every computer, drawn with [GPUI](https://www.gpui.rs) |
-| Server | `apps/server` | A JSON API for accounts and devices, with [Actix](https://actix.rs) and MySQL |
+| Server | `apps/server` | A JSON API for accounts, computers and friends, with [Actix](https://actix.rs) and MySQL |
 | Relay | `apps/relay` | Passes encrypted traffic along when two computers can't connect directly |
 | Website | `website` | [zestrel.app](https://zestrel.app) |
+| Client | `crates/client` | How the app talks to the server |
 | Protocol | `crates/protocol` | Messages the two share |
 | Brand | `crates/brand` | Product name and app ID |
 | Hosting | `crates/hosting` | Restarts the server and the relay after an upload |

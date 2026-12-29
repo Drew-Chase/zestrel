@@ -37,10 +37,14 @@ RELAY_PORT=8091
 DATABASE_URL=mysql://zestrel:PASSWORD@127.0.0.1:3306/zestrel
 LOG_DIR=/var/log/zestrel
 RELAY_ACCESS_TOKEN=THE_TOKEN
+SMTP_HOST=smtp.example.com
+SMTP_USERNAME=USERNAME
+SMTP_PASSWORD=PASSWORD
+MAIL_FROM=Zestrel <hello@zestrel.app>
 ```
 
 Create the MySQL database and user in aaPanel first. In `DATABASE_URL`, characters like `@`, `/` and `#` in the password
-must be percent-encoded. [.env.example](../.env.example) lists every setting.
+must be percent-encoded. Without the mail settings the API runs, but nobody can create an account or reset a password. [.env.example](../.env.example) lists every setting.
 
 ### 2. Supervisor
 
@@ -70,13 +74,14 @@ Create the sites `api.zestrel.app` and `relay.zestrel.app`, give both a certific
 `http://127.0.0.1:8090` for the API and `http://127.0.0.1:8091` for the relay. Browsers and apps only accept HTTPS on
 `.app` domains.
 
-The relay's connections are WebSockets that stay open, so its `location /` needs these lines:
+Both keep WebSockets open, so both need these lines, each with its own port:
 
 ```nginx
 location / {
     proxy_pass http://127.0.0.1:8091;
     proxy_http_version 1.1;
     proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection "upgrade";
     proxy_buffering off;
@@ -85,7 +90,9 @@ location / {
 }
 ```
 
-In Cloudflare, set `relay` to **DNS only**. Otherwise all relayed video passes through Cloudflare.
+In Cloudflare, set `relay` and `api` to **DNS only**. Otherwise all relayed video passes through Cloudflare, and the API
+sees Cloudflare's addresses instead of the users': strangers then share one limit on sign-in attempts, and the address
+stored for each computer is wrong.
 
 ### 5. Check
 
