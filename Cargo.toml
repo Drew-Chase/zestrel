@@ -11,11 +11,13 @@ publish = false
 
 [workspace.dependencies]
 zestrel_brand = { path = "crates/brand" }
+zestrel_hosting = { path = "crates/hosting" }
 zestrel_protocol = { path = "crates/protocol" }
 
 gpui-kit = "1.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tokio = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 

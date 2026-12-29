@@ -36,6 +36,7 @@ impl Services {
 }
 
 pub async fn run() -> Result<()> {
+	let upload = zestrel_hosting::Upload::of_this_program();
 	util::logging::setup_logging()?;
 	color_eyre::install()?;
 
@@ -48,15 +49,22 @@ pub async fn run() -> Result<()> {
 		"starting on http://{}:{}/api/", settings.bind_address, settings.port
 	);
 	let services = Services { pool };
-	HttpServer::new(move || {
+	let server = HttpServer::new(move || {
 		App::new()
 			.wrap(middleware::Logger::default())
 			.configure(|cfg| services.register(cfg))
 	})
 	.workers(4)
 	.bind((settings.bind_address, settings.port))?
-	.run()
-	.await?;
+	.run();
+	if let Some(upload) = upload {
+		let server = server.handle();
+		actix_web::rt::spawn(async move {
+			upload.replaced().await;
+			server.stop(true).await;
+		});
+	}
+	server.await?;
 
 	debug!("Server stopped");
 	Ok(())
