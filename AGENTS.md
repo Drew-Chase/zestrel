@@ -38,8 +38,7 @@ Key facts:
   nothing uses it yet), GPU encoding, a Windows service for the login screen, file copying in both
   directions, email verification over SMTP, video in a native child window on the GPUI
   window, and a congestion controller of our own (see [docs/latency.md](docs/latency.md)).
-  The interface gets a modern design researched on Mobbin, with a custom window frame on all
-  three systems and a setting to use the system's frame instead.
+  The look is settled, see [docs/design.md](docs/design.md): follow it in the app and on the website.
   Undecided: FFmpeg or the systems' own encoders, code signing, the license, pricing.
   Confirm before assuming.
 

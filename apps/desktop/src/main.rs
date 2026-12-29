@@ -1,29 +1,22 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod assets;
+mod pages;
+mod settings;
+mod shell;
+mod theme;
+mod window_frame;
+
 use gpui_kit::{
-    App, AppContext, Bounds, Context, IntoElement, ParentElement, Pixels, Render, Size, Styled, TaskExt,
-    TitlebarOptions, Window, WindowBounds, WindowOptions, div, px, size,
+    App, AppContext, Bounds, Pixels, Size, TaskExt, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions,
+    point, px, size,
 };
+use settings::Settings;
+use shell::Shell;
 use zestrel_brand::{APP_ID, NAME};
 
 const START_SIZE: Size<Pixels> = size(px(1280.), px(720.));
 const MIN_SIZE: Size<Pixels> = size(px(800.), px(600.));
-
-struct Home;
-
-impl Render for Home {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap_2()
-            .child(div().text_3xl().child(NAME))
-            .child(concat!("Version ", env!("CARGO_PKG_VERSION")))
-    }
-}
 
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("--version") {
@@ -36,23 +29,32 @@ fn main() {
         )
         .with_writer(std::io::stderr)
         .init();
-    gpui_kit::application().run(|cx| {
+    gpui_kit::application().with_assets(assets::AppAssets).run(|cx| {
         gpui_kit::init(cx);
+        assets::load_fonts(cx);
         cx.set_app_identity(APP_ID, NAME);
-        open_home(cx);
+        open_window(cx);
     });
 }
 
-fn open_home(cx: &mut App) {
+fn open_window(cx: &mut App) {
+    let settings = Settings::load();
+    let system_frame = settings.system_window_frame;
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, START_SIZE, cx))),
         window_min_size: Some(MIN_SIZE),
         app_id: Some(APP_ID.to_owned()),
         titlebar: Some(TitlebarOptions {
             title: Some(NAME.into()),
-            ..TitlebarOptions::default()
+            appears_transparent: !system_frame,
+            traffic_light_position: (!system_frame).then(|| point(px(16.), px(15.))),
         }),
+        window_decorations: Some(match system_frame {
+            true => WindowDecorations::Server,
+            false => WindowDecorations::Client,
+        }),
+        app_owns_titlebar_drag: !system_frame,
         ..WindowOptions::default()
     };
-    gpui_kit::open_window(options, cx, |_, cx| cx.new(|_| Home)).detach_and_log_err(cx);
+    gpui_kit::open_window(options, cx, |_, cx| cx.new(|_| Shell::new(settings))).detach_and_log_err(cx);
 }

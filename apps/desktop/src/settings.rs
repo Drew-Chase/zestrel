@@ -1,0 +1,84 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use directories::ProjectDirs;
+use serde::{Deserialize, Serialize};
+use zestrel_brand::NAME;
+
+/// What the user chose, kept as JSON. Unknown or damaged files fall back to the defaults.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// Use the system's title bar and buttons instead of our own.
+    pub system_window_frame: bool,
+}
+
+impl Settings {
+    pub fn load() -> Self {
+        let Some(path) = path() else {
+            return Self::default();
+        };
+        Self::read(&path)
+    }
+
+    pub fn save(&self) -> Result<()> {
+        self.write(&path().context("this user has no folder for settings")?)
+    }
+
+    fn read(path: &Path) -> Self {
+        let Ok(saved) = fs::read(path) else {
+            return Self::default();
+        };
+        serde_json::from_slice(&saved).unwrap_or_else(|error| {
+            tracing::warn!("ignoring the settings, they can't be read: {error}");
+            Self::default()
+        })
+    }
+
+    fn write(&self, path: &Path) -> Result<()> {
+        let folder = path.parent().context("the settings need a folder")?;
+        fs::create_dir_all(folder)?;
+        let new = path.with_extension("new");
+        fs::write(&new, serde_json::to_vec_pretty(self)?)?;
+        fs::rename(new, path)?;
+        Ok(())
+    }
+}
+
+fn path() -> Option<PathBuf> {
+    let folder = if cfg!(debug_assertions) {
+        format!("{NAME} Dev")
+    } else {
+        NAME.to_owned()
+    };
+    Some(ProjectDirs::from("", "", &folder)?.config_dir().join("settings.json"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn come_back_after_saving() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("new folder/settings.json");
+        assert_eq!(Settings::read(&path), Settings::default());
+        let settings = Settings {
+            system_window_frame: true,
+        };
+        settings.write(&path).unwrap();
+        settings.write(&path).unwrap();
+        assert_eq!(Settings::read(&path), settings);
+    }
+
+    #[test]
+    fn damaged_files_are_ignored() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("settings.json");
+        fs::write(&path, "{").unwrap();
+        assert_eq!(Settings::read(&path), Settings::default());
+        fs::write(&path, r#"{"from_a_newer_version": 1}"#).unwrap();
+        assert_eq!(Settings::read(&path), Settings::default());
+    }
+}
