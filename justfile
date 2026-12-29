@@ -18,7 +18,7 @@ export DATABASE_URL := env("DATABASE_URL", "mysql://root:root@127.0.0.1:13106/ze
 dev:
     cargo run --package zestrel
 
-[doc("Runs the API at http://127.0.0.1:8090/api/, starting the database first")]
+[doc("Runs the API at http://127.0.0.1:8090/, starting the database first")]
 [group("develop")]
 dev-server: db-up
     cargo run --package zestrel_server

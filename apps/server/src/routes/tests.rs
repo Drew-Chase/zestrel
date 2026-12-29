@@ -22,7 +22,7 @@ async fn get(pool: MySqlPool, path: &str) -> (StatusCode, Value) {
 
 #[sqlx::test]
 async fn health_is_ok_with_a_database(pool: MySqlPool) {
-	let (status, body) = get(pool, "/api/health").await;
+	let (status, body) = get(pool, "/health").await;
 	assert_eq!(status, StatusCode::OK);
 	assert_eq!(body["status"], "ok");
 	assert_eq!(body["version"], crate::VERSION);
@@ -31,14 +31,14 @@ async fn health_is_ok_with_a_database(pool: MySqlPool) {
 #[sqlx::test]
 async fn health_fails_without_a_database(pool: MySqlPool) {
 	pool.close().await;
-	let (status, body) = get(pool, "/api/health").await;
+	let (status, body) = get(pool, "/health").await;
 	assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
 	assert_eq!(body["error"], "The database is not answering");
 }
 
 #[sqlx::test]
 async fn unknown_paths_answer_in_json(pool: MySqlPool) {
-	for path in ["/", "/index.html", "/api/nothing"] {
+	for path in ["/", "/index.html", "/nothing"] {
 		let (status, body) = get(pool.clone(), path).await;
 		assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
 		assert!(body["error"].is_string(), "{path}");

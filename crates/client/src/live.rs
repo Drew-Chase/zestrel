@@ -65,7 +65,7 @@ impl Client {
     async fn connect(&self, token: &str, listener: &UnboundedSender<Live>) -> Ended {
         let lost = |was_connected| Ended::Lost { was_connected };
         // "http" becomes "ws" and "https" becomes "wss".
-        let address = format!("{}/api/ws", self.server).replacen("http", "ws", 1);
+        let address = format!("{}/ws", self.server).replacen("http", "ws", 1);
         let (Ok(mut request), Ok(token)) = (
             address.into_client_request(),
             HeaderValue::from_str(&format!("Bearer {token}")),

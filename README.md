@@ -53,7 +53,7 @@ development database. Windows also needs the MSVC C++ build tools. On Debian and
 system libraries.
 
 ```sh
-just dev-server   # the API at http://127.0.0.1:8090/api/, with its database
+just dev-server   # the API at http://127.0.0.1:8090/, with its database
 just dev-relay    # the relay at http://127.0.0.1:8091/
 just dev-website  # the website at http://localhost:3000/, needs Node.js and pnpm
 just dev          # the desktop app

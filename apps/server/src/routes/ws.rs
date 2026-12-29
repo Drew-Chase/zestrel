@@ -22,7 +22,7 @@ const PING_EVERY: Duration = Duration::from_secs(20);
 const GONE_AFTER: Duration = Duration::from_secs(50);
 const MAX_MESSAGE: usize = 4096;
 
-/// GET /api/ws
+/// GET /ws
 #[get("/ws")]
 async fn connect(
 	signed_in: SignedIn,

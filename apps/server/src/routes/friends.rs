@@ -10,7 +10,7 @@ use crate::util::mail::{self, Mailer};
 use crate::util::presence::Presence;
 use crate::util::session::SignedIn;
 
-/// GET /api/overview: what the live connection also sends.
+/// GET /overview: what the live connection also sends.
 #[get("/overview")]
 async fn overview(
 	signed_in: SignedIn,
@@ -20,7 +20,7 @@ async fn overview(
 	Ok(HttpResponse::Ok().json(friends::overview(&pool, &presence, &signed_in).await?))
 }
 
-/// POST /api/friends: invites someone. The answer is the same whether or not they have an account.
+/// POST /friends: invites someone. The answer is the same whether or not they have an account.
 #[post("/friends")]
 async fn invite(
 	req: HttpRequest,
@@ -38,7 +38,7 @@ async fn invite(
 	Ok(HttpResponse::Accepted().finish())
 }
 
-/// DELETE /api/friends/{id}
+/// DELETE /friends/{id}
 #[delete("/friends/{id}")]
 async fn unfriend(
 	signed_in: SignedIn,
@@ -50,7 +50,7 @@ async fn unfriend(
 	Ok(HttpResponse::NoContent().finish())
 }
 
-/// PUT /api/friend-requests/{id}: accepts an invitation.
+/// PUT /friend-requests/{id}: accepts an invitation.
 #[put("/friend-requests/{id}")]
 async fn accept(
 	signed_in: SignedIn,
@@ -62,7 +62,7 @@ async fn accept(
 	Ok(HttpResponse::NoContent().finish())
 }
 
-/// DELETE /api/friend-requests/{id}: declines a received invitation, or takes back a sent one.
+/// DELETE /friend-requests/{id}: declines a received invitation, or takes back a sent one.
 #[delete("/friend-requests/{id}")]
 async fn dismiss(
 	signed_in: SignedIn,
@@ -74,7 +74,7 @@ async fn dismiss(
 	Ok(HttpResponse::NoContent().finish())
 }
 
-/// PUT /api/devices/{id}/friends/{friend}: lets a friend use a computer.
+/// PUT /devices/{id}/friends/{friend}: lets a friend use a computer.
 #[put("/devices/{id}/friends/{friend}")]
 async fn share(
 	signed_in: SignedIn,
@@ -87,7 +87,7 @@ async fn share(
 	Ok(HttpResponse::NoContent().finish())
 }
 
-/// DELETE /api/devices/{id}/friends/{friend}
+/// DELETE /devices/{id}/friends/{friend}
 #[delete("/devices/{id}/friends/{friend}")]
 async fn unshare(
 	signed_in: SignedIn,

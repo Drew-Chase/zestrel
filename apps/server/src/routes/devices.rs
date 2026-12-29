@@ -8,13 +8,13 @@ use crate::util::http_error::{Error, Result};
 use crate::util::presence::Presence;
 use crate::util::session::SignedIn;
 
-/// GET /api/me
+/// GET /me
 #[get("/me")]
 async fn me(signed_in: SignedIn) -> impl Responder {
 	HttpResponse::Ok().json(Account { email: signed_in.email })
 }
 
-/// PATCH /api/devices/{id}
+/// PATCH /devices/{id}
 #[patch("/devices/{id}")]
 async fn rename(
 	signed_in: SignedIn,
@@ -33,7 +33,7 @@ async fn rename(
 	Ok(HttpResponse::NoContent().finish())
 }
 
-/// DELETE /api/devices/{id}: signs the computer out at once.
+/// DELETE /devices/{id}: signs the computer out at once.
 #[delete("/devices/{id}")]
 async fn remove(
 	signed_in: SignedIn,

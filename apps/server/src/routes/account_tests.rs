@@ -428,7 +428,7 @@ impl RawClient {
 	async fn challenge(&self) -> String {
 		let response = self
 			.http
-			.get(format!("{}/api/auth/challenge", self.address))
+			.get(format!("{}/auth/challenge", self.address))
 			.send()
 			.await
 			.unwrap();
@@ -443,7 +443,7 @@ impl RawClient {
 				"name": "Stolen", "system": "windows", "key": key, "challenge": challenge, "signature": signature,
 			},
 		});
-		let request = self.http.post(format!("{}/api/auth/login", self.address)).json(&body);
+		let request = self.http.post(format!("{}/auth/login", self.address)).json(&body);
 		request.send().await.unwrap().status().as_u16()
 	}
 }

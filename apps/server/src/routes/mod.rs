@@ -10,7 +10,7 @@ pub(crate) mod health;
 mod tests;
 pub(crate) mod ws;
 
-/// Mounts every API domain under `/api`.
+/// Mounts every API domain.
 pub fn configure(cfg: &mut actix_web::web::ServiceConfig) {
 	auth::configure(cfg);
 	devices::configure(cfg);

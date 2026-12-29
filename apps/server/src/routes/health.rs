@@ -5,7 +5,7 @@ use zestrel_protocol::Health;
 
 use crate::util::http_error::{Error, Result};
 
-/// GET /api/health: "ok" only when the database answers too.
+/// GET /health: "ok" only when the database answers too.
 #[get("/health")]
 async fn health(pool: web::Data<MySqlPool>) -> Result<impl Responder> {
 	sqlx::query("SELECT 1").execute(pool.get_ref()).await.map_err(|e| {

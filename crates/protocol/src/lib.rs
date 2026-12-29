@@ -208,7 +208,7 @@ pub struct Rename {
     pub name: String,
 }
 
-/// Sent over the WebSocket at `/api/ws`. A computer is online while it is connected there.
+/// Sent over the WebSocket at `/ws`. A computer is online while it is connected there.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerMessage {

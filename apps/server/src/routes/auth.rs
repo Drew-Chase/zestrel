@@ -23,7 +23,7 @@ async fn has_account(pool: &MySqlPool, email: &str) -> Result<bool> {
 	Ok(found.is_some())
 }
 
-/// GET /api/auth/challenge: something for a computer to sign before it signs in.
+/// GET /auth/challenge: something for a computer to sign before it signs in.
 #[get("/challenge")]
 async fn challenge(challenges: web::Data<Challenges>) -> impl Responder {
 	HttpResponse::Ok().json(Challenge {
@@ -31,7 +31,7 @@ async fn challenge(challenges: web::Data<Challenges>) -> impl Responder {
 	})
 }
 
-/// POST /api/auth/register: emails a code. The account is created by `verify`.
+/// POST /auth/register: emails a code. The account is created by `verify`.
 #[post("/register")]
 async fn register(
 	req: HttpRequest,
@@ -59,7 +59,7 @@ async fn register(
 	Ok(HttpResponse::Accepted().json(CodeSent { id: code.id }))
 }
 
-/// POST /api/auth/verify: creates the account and signs the computer in.
+/// POST /auth/verify: creates the account and signs the computer in.
 #[post("/verify")]
 async fn verify(
 	req: HttpRequest,
@@ -99,7 +99,7 @@ async fn verify(
 	}))
 }
 
-/// POST /api/auth/login
+/// POST /auth/login
 #[post("/login")]
 async fn login(
 	req: HttpRequest,
@@ -169,7 +169,7 @@ fn announce(presence: &Presence, user: Uuid, arrival: &Arrival) {
 	}
 }
 
-/// POST /api/auth/logout: signs out the computer that asks, and takes it off the account.
+/// POST /auth/logout: signs out the computer that asks, and takes it off the account.
 #[post("/logout")]
 async fn logout(
 	signed_in: SignedIn,
@@ -180,7 +180,7 @@ async fn logout(
 	Ok(HttpResponse::NoContent().finish())
 }
 
-/// POST /api/auth/forgot: emails a code when there is an account, and answers the same when there isn't.
+/// POST /auth/forgot: emails a code when there is an account, and answers the same when there isn't.
 #[post("/forgot")]
 async fn forgot(
 	req: HttpRequest,
@@ -197,7 +197,7 @@ async fn forgot(
 	Ok(HttpResponse::Accepted().json(CodeSent { id: code.id }))
 }
 
-/// POST /api/auth/reset: changes the password and signs out every computer.
+/// POST /auth/reset: changes the password and signs out every computer.
 #[post("/reset")]
 async fn reset(
 	body: web::Json<Reset>,

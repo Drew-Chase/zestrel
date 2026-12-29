@@ -171,7 +171,7 @@ impl Client {
     }
 
     fn url(&self, path: &str) -> String {
-        format!("{}/api/{path}", self.server)
+        format!("{}/{path}", self.server)
     }
 }
 

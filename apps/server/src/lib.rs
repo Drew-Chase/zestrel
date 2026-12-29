@@ -36,7 +36,7 @@ impl Services {
 		}
 	}
 
-	/// Mounts the API under `/api`.
+	/// Mounts the API at the root, since it has a domain of its own.
 	fn register(&self, cfg: &mut web::ServiceConfig) {
 		cfg.app_data(web::Data::new(self.pool.clone()))
 			.app_data(web::Data::new(self.mailer.clone()))
@@ -51,7 +51,7 @@ impl Services {
 				actix_web::error::InternalError::from_response(err, HttpResponse::BadRequest().json(error)).into()
 			}))
 			.service(
-				web::scope("api")
+				web::scope("")
 					.wrap(middleware::DefaultHeaders::new().add(("Cache-Control", "no-store")))
 					.configure(routes::configure),
 			)
@@ -72,7 +72,7 @@ pub async fn run() -> Result<()> {
 
 	info!(
 		version = VERSION,
-		"starting on http://{}:{}/api/", settings.bind_address, settings.port
+		"starting on http://{}:{}/", settings.bind_address, settings.port
 	);
 	actix_web::rt::spawn(clean_up_hourly(pool.clone()));
 	let services = Services::new(pool, Mailer::new(settings.mail, DEBUG)?);
