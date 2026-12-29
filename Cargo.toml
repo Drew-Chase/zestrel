@@ -13,6 +13,8 @@ publish = false
 zestrel_brand = { path = "crates/brand" }
 zestrel_client = { path = "crates/client" }
 zestrel_hosting = { path = "crates/hosting" }
+zestrel_media = { path = "crates/media" }
+zestrel_net = { path = "crates/net" }
 zestrel_protocol = { path = "crates/protocol" }
 
 gpui-kit = "1.1"
