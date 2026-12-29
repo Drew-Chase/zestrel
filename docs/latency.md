@@ -1,0 +1,54 @@
+# Latency test, December 2026
+
+`just latency` runs a frame through the whole path on one PC: screen capture, NVENC, iroh, a simulated network, GPU
+decoding, and a native window inside a GPUI window. It exists to settle design questions before the real thing is
+built. The code in `spikes/latency` is throwaway.
+
+Measured on Windows 11 with an RTX 5060 Laptop GPU, H.264, 1920x1080. Times run from the screen changing to the viewer's
+GPU finishing the frame. The monitor's own delay and the time until its next refresh come on top.
+
+## Results
+
+Without a simulated delay, 60 fps at 30 Mbit/s, capturing the real screen:
+
+| Stage | p50 | p95 |
+|---|---|---|
+| Screen change to captured | 0.1 ms | 0.2 ms |
+| Captured to encoded | 1.7 ms | 1.9 ms |
+| Encoded to received | 1.0 ms | 1.4 ms |
+| Received to decode submitted | 0.3 ms | 0.5 ms |
+| Decode submitted to GPU done | 1.0 ms | 1.8 ms |
+| **Total** | **4.2 ms** | **5.3 ms** |
+
+The target was 25 ms or less at p50, without the network.
+
+With a test pattern, 20 ms round trip and 20% error correction. Totals include 10 ms of simulated travel. Runs lasted 4
+to 5 seconds, so rare events are missing:
+
+| Congestion control | Loss | Runs | Outcome |
+|---|---|---|---|
+| CUBIC, iroh's default | 0% | 1 | Every frame, 15 ms p50, 19 ms p95 |
+| CUBIC | 1% and 5% | 3 | No frames after the first second |
+| BBR | 0% to 5% | 7 | 4 runs clean at about 15 ms. 2 lost a quarter to a half of the frames, 1 spiked to 80 ms at p99 |
+| Fixed window | 5% | 3 | Every frame, about 15 ms p50, 16 ms p95 |
+
+## Decisions
+
+- **Video goes in a native child window** placed on the GPUI window. It shows above GPUI's content with correct colors, so
+  GPUI needs no patch.
+- **Neither of iroh's controllers is good enough.** Zestrel needs its own, driven by the encoder's bitrate. The fixed
+  window only proves that the rest works: on a real network it would crowd out everything else.
+- **Error correction works.** At 5% loss it repaired hundreds of frames and no keyframe had to be sent again.
+
+## Worth remembering
+
+- iroh finds direct paths by itself and went around the simulated network at first. The test puts the host on IPv6 and the
+  viewer on IPv4 to prevent that, and fails if it happens anyway.
+- NVENC converts BGRA to limited-range BT.601. Tell the video processor, or colors shift.
+
+## Not tested
+
+- A connection with too little bandwidth, which is what the controller mostly has to handle
+- Two real computers, Wi-Fi, or a relay
+- AMD and Intel GPUs, Linux, HEVC, AV1, HDR
+- A file copy during a session
