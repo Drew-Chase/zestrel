@@ -38,6 +38,10 @@ Key facts:
 - **Accounts:** a row in `devices` is a signed-in computer, and deleting it signs it out. Each holds a random token (only
   its hash is stored) and proves its ed25519 key at sign-in. Presence lives in the API's memory, so there can be only one
   API process.
+- **Codes at sign-in:** the password is enough at an address in `authorized_ips` that signed in during the last 90 days.
+  Anywhere else a code is needed, by email or from an authenticator app, which then replaces email. A new password never
+  turns the app off. Addresses are only as good as nginx's `X-Real-IP`. In release builds this machine's own address
+  counts as unknown.
 - **Friends:** a friendship gives access to nothing. Each computer is shared with each friend one by one, in `shares`.
   Whoever builds connections must check ownership or `shares` for every session.
 - **Status:** accounts, the live list and friends work. Decided but not built: iroh for connections (its relay exists,

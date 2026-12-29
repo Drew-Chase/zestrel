@@ -1,3 +1,4 @@
+| Sign-in codes by email or authenticator app, for places you haven't used in 90 days | Done |
 # Zestrel
 
 Low-latency remote desktop for Windows, macOS and Linux, made for gaming and remote work.
