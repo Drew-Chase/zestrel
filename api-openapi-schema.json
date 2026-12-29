@@ -4,7 +4,7 @@
     "title": "Zestrel",
     "version": "0.1.0",
     "summary": "Accounts, computers and friends",
-    "description": "The central API of Zestrel. It lists the computers of an account and introduces them to each other. It answers in JSON only.\n\n**Signing in.** Every computer has an Ed25519 key. It asks for a challenge (`GET /auth/challenge`), signs it, and sends the result as `device` when it creates an account or signs in. The answer holds a token for this one computer, which goes into the `Authorization: Bearer` header. The token works until the computer signs out, is removed, or the password is reset.\n\n**Codes at sign-in.** The password is enough at an address the account signed in from during the last 90 days. Anywhere else, `POST /auth/login` answers 403 and names where the code comes from: an email it just sent, or the account's authenticator app. The same request with `code` added then signs in, and the address is authorized for 90 days.\n\n**Staying online.** A computer is online while it is connected to `GET /ws`.\n\n**Errors.** Every failed request answers with a `Failure`, whose text can be shown to the user. The one exception is a request to `/ws` that isn't a WebSocket handshake."
+    "description": "The central API of Zestrel. It lists the computers of an account and introduces them to each other. It answers in JSON only.\n\n**Signing in.** Every computer has an Ed25519 key. It asks for a challenge (`GET /auth/challenge`), signs it, and sends the result as `device` when it creates an account or signs in. The answer holds a token for this one computer, which goes into the `Authorization: Bearer` header. The token works until the computer signs out, is removed, or the password is reset.\n\n**Codes at sign-in.** The password is enough at an address the account signed in from during the last 90 days. Anywhere else, `POST /auth/login` answers 403 and names where the code comes from: an email it just sent, or the account's authenticator app. The same request with `code` added then signs in, and the address is authorized for 90 days.\n\n**Staying online.** A computer is online while it is connected to `GET /ws`.\n\n**Sessions.** `POST /devices/{id}/sessions` introduces two computers to each other. They then connect directly, or through the relay, and prove their keys to each other. The API never sees what they send.\n\n**Errors.** Every failed request answers with a `Failure`, whose text can be shown to the user. The one exception is a request to `/ws` that isn't a WebSocket handshake."
   },
   "servers": [
     {
@@ -991,7 +991,7 @@
           "Live"
         ],
         "summary": "Stay online and follow changes",
-        "description": "A WebSocket. The computer is online for as long as it is connected. Connecting again closes the previous connection of the same computer.\n\nThe server sends each `ServerMessage` as text: an `overview` at first and whenever something in it changes, and `signed_out` when the token stops working, after which it closes the connection. Apps must ignore types they don't know, and don't send any messages themselves.\n\nThe server pings every 20 seconds and closes the connection after 50 seconds without a sign of life.",
+        "description": "A WebSocket. The computer is online for as long as it is connected. Connecting again closes the previous connection of the same computer.\n\nThe server sends each `ServerMessage` as text: an `overview` at first and whenever something in it changes, and `signed_out` when the token stops working, after which it closes the connection. `relay`, `visitor` and `dismiss` are about sessions between computers. Apps must ignore types they don't know.\n\nA computer that can be controlled sends a `ClientMessage` with its addresses, and again when they change.\n\nThe server pings every 20 seconds and closes the connection after 50 seconds without a sign of life.",
         "parameters": [
           {
             "name": "Upgrade",
@@ -1115,6 +1115,71 @@
         "responses": {
           "204": {
             "description": "Removed."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/DeviceNotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/devices/{id}/sessions": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "The computer.",
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "startSession",
+        "tags": [
+          "Computers"
+        ],
+        "summary": "Connect to a computer",
+        "description": "Tells that computer to expect this one for the next minute, and answers how to reach it. It has to be one of the account, or shared by a friend.",
+        "responses": {
+          "200": {
+            "description": "How to reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Route"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "It can't be reached.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                },
+                "examples": {
+                  "offline": {
+                    "value": {
+                      "error": "That computer is offline."
+                    }
+                  },
+                  "closed": {
+                    "value": {
+                      "error": "That computer doesn't accept connections."
+                    }
+                  }
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -1839,6 +1904,10 @@
               "format": "uuid"
             },
             "description": "The friends who may use it, by account."
+          },
+          "accepts_sessions": {
+            "type": "boolean",
+            "description": "Whether it lets others connect now."
           }
         },
         "required": [
@@ -1849,7 +1918,8 @@
           "online",
           "address",
           "last_seen",
-          "shared_with"
+          "shared_with",
+          "accepts_sessions"
         ]
       },
       "SharedDevice": {
@@ -1878,6 +1948,10 @@
             "type": "integer",
             "format": "int64",
             "description": "Seconds since 1970."
+          },
+          "accepts_sessions": {
+            "type": "boolean",
+            "description": "Whether it lets others connect now."
           }
         },
         "required": [
@@ -1886,7 +1960,8 @@
           "name",
           "system",
           "online",
-          "last_seen"
+          "last_seen",
+          "accepts_sessions"
         ]
       },
       "Friend": {
@@ -1980,13 +2055,25 @@
           },
           {
             "$ref": "#/components/schemas/SignedOutMessage"
+          },
+          {
+            "$ref": "#/components/schemas/RelayMessage"
+          },
+          {
+            "$ref": "#/components/schemas/VisitorMessage"
+          },
+          {
+            "$ref": "#/components/schemas/DismissMessage"
           }
         ],
         "discriminator": {
           "propertyName": "type",
           "mapping": {
             "overview": "#/components/schemas/OverviewMessage",
-            "signed_out": "#/components/schemas/SignedOutMessage"
+            "signed_out": "#/components/schemas/SignedOutMessage",
+            "relay": "#/components/schemas/RelayMessage",
+            "visitor": "#/components/schemas/VisitorMessage",
+            "dismiss": "#/components/schemas/DismissMessage"
           }
         }
       },
@@ -2210,6 +2297,195 @@
           "password",
           "code"
         ]
+      },
+      "RelayPass": {
+        "type": "object",
+        "description": "Admits one computer to the relay for a day.",
+        "properties": {
+          "url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "token"
+        ]
+      },
+      "Route": {
+        "type": "object",
+        "description": "How to reach a computer that expects a session.",
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Its Ed25519 public key. Whoever answers has to prove that they hold it."
+          },
+          "addresses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "description": "Where it may be reached directly, such as `192.168.1.5:41000`."
+          },
+          "relay": {
+            "$ref": "#/components/schemas/RelayPass"
+          }
+        },
+        "required": [
+          "key",
+          "addresses",
+          "relay"
+        ]
+      },
+      "Visitor": {
+        "type": "object",
+        "description": "A computer that may start a session within the next minute.",
+        "properties": {
+          "device": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "key": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Its Ed25519 public key. Whoever connects has to prove that they hold it."
+          },
+          "name": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "string",
+            "format": "email",
+            "description": "The address of its account."
+          }
+        },
+        "required": [
+          "device",
+          "key",
+          "name",
+          "owner"
+        ]
+      },
+      "RelayMessage": {
+        "description": "Lets this computer use the relay. Sent at first and again before the pass expires.",
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/RelayPass"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "const": "relay"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          }
+        ]
+      },
+      "VisitorMessage": {
+        "description": "Another computer is about to connect to this one, and may.",
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Visitor"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "const": "visitor"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          }
+        ]
+      },
+      "DismissMessage": {
+        "type": "object",
+        "description": "That computer may no longer use this one. Its session has to end at once.",
+        "properties": {
+          "type": {
+            "const": "dismiss"
+          },
+          "device": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "type",
+          "device"
+        ]
+      },
+      "HostingMessage": {
+        "type": "object",
+        "description": "It can be controlled. Sent again after each change.",
+        "properties": {
+          "type": {
+            "const": "hosting"
+          },
+          "addresses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "description": "Where it may be reached directly, such as `192.168.1.5:41000`."
+          },
+          "visitors": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The computers in a session with it. The server says when one of them may no longer."
+          }
+        },
+        "required": [
+          "type",
+          "addresses",
+          "visitors"
+        ]
+      },
+      "NotHostingMessage": {
+        "description": "It can't be controlled any more.",
+        "type": "object",
+        "properties": {
+          "type": {
+            "const": "not_hosting"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "ClientMessage": {
+        "description": "Sent by a computer over the WebSocket at `/ws`.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/HostingMessage"
+          },
+          {
+            "$ref": "#/components/schemas/NotHostingMessage"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "type",
+          "mapping": {
+            "hosting": "#/components/schemas/HostingMessage",
+            "not_hosting": "#/components/schemas/NotHostingMessage"
+          }
+        }
       }
     }
   },
