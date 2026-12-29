@@ -1,0 +1,27 @@
+[workspace]
+resolver = "3"
+members = ["apps/*", "crates/*"]
+exclude = ["spikes"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+authors = ["Drew Chase"]
+publish = false
+
+[workspace.dependencies]
+zestrel_brand = { path = "crates/brand" }
+zestrel_protocol = { path = "crates/protocol" }
+
+gpui-kit = "1.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+
+[profile.release]
+lto = "thin"
+strip = true
+
+[profile.dev.package."*"]
+opt-level = 2

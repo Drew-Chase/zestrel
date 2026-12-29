@@ -1,0 +1,10 @@
+//! Everything that would change if the product were renamed or moved to another domain.
+
+pub const NAME: &str = "Zestrel";
+
+/// Identifies the app to the operating system. Installed copies depend on it, so it must not change after a release.
+pub const APP_ID: &str = if cfg!(debug_assertions) {
+    "app.zestrel.desktop.dev"
+} else {
+    "app.zestrel.desktop"
+};
