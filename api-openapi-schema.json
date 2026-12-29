@@ -1,0 +1,1646 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Zestrel",
+    "version": "0.1.0",
+    "summary": "Accounts, computers and friends",
+    "description": "The central API of Zestrel. It lists the computers of an account and introduces them to each other. It answers in JSON only.\n\n**Signing in.** Every computer has an Ed25519 key. It asks for a challenge (`GET /auth/challenge`), signs it, and sends the result as `device` when it creates an account or signs in. The answer holds a token for this one computer, which goes into the `Authorization: Bearer` header. The token works until the computer signs out, is removed, or the password is reset.\n\n**Staying online.** A computer is online while it is connected to `GET /ws`.\n\n**Errors.** Every failed request answers with a `Failure`, whose text can be shown to the user. The one exception is a request to `/ws` that isn't a WebSocket handshake."
+  },
+  "servers": [
+    {
+      "url": "https://api.zestrel.app",
+      "description": "Production"
+    },
+    {
+      "url": "http://localhost:8090",
+      "description": "Development"
+    }
+  ],
+  "security": [
+    {
+      "token": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "Accounts",
+      "description": "Creating an account, signing in and out, and resetting the password."
+    },
+    {
+      "name": "Computers",
+      "description": "The account's own computers."
+    },
+    {
+      "name": "Friends",
+      "description": "Being friends gives access to nothing. Each computer is shared with each friend one by one."
+    },
+    {
+      "name": "Live",
+      "description": "The current state of the account."
+    },
+    {
+      "name": "Status"
+    }
+  ],
+  "paths": {
+    "/health": {
+      "get": {
+        "operationId": "getHealth",
+        "tags": [
+          "Status"
+        ],
+        "summary": "Check that the API and its database answer",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Both answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "description": "The database is not answering.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                },
+                "examples": {
+                  "database": {
+                    "value": {
+                      "error": "The database is not answering"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/challenge": {
+      "get": {
+        "operationId": "getChallenge",
+        "tags": [
+          "Accounts"
+        ],
+        "summary": "Get something to sign",
+        "description": "A challenge works for 2 minutes, and stops working when the API restarts.",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "A new challenge.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Challenge"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/auth/register": {
+      "post": {
+        "operationId": "register",
+        "tags": [
+          "Accounts"
+        ],
+        "summary": "Ask for a code to create an account",
+        "description": "Sends a 6-digit code by email. `POST /auth/verify` then creates the account.\n\nThe answer is the same when the address already has an account. Its owner then gets an email saying so, instead of a code.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Register"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "An email was sent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeSent"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The address or the password was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                },
+                "examples": {
+                  "badEmail": {
+                    "value": {
+                      "error": "That doesn't look like an email address."
+                    }
+                  },
+                  "shortPassword": {
+                    "value": {
+                      "error": "Use at least 10 characters for your password."
+                    }
+                  },
+                  "badBody": {
+                    "value": {
+                      "error": "Json deserialize error: missing field `email` at line 1 column 2"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many codes were requested: 1 a minute, 5 an hour and 10 a day for each address, and 20 an hour from one place.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                },
+                "examples": {
+                  "minute": {
+                    "value": {
+                      "error": "We just sent a code. Wait a minute before asking for another."
+                    }
+                  },
+                  "hour": {
+                    "value": {
+                      "error": "Too many codes requested. Try again in an hour."
+                    }
+                  },
+                  "day": {
+                    "value": {
+                      "error": "Too many codes requested. Try again tomorrow."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "description": "The email could not be sent, or no mail server is set up.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                },
+                "examples": {
+                  "mail": {
+                    "value": {
+                      "error": "We couldn't send you an email. Please try again later."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/verify": {
+      "post": {
+        "operationId": "verify",
+        "tags": [
+          "Accounts"
+        ],
+        "summary": "Create the account and sign in",
+        "description": "Uses up the code from `POST /auth/register`. The signature in `device` is for the address the code was sent to.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Verify"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The account exists and this computer is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The code or the proof was refused. A code allows 5 tries and works for 15 minutes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                },
+                "examples": {
+                  "wrongCode": {
+                    "value": {
+                      "error": "That code is wrong or has expired."
+                    }
+                  },
+                  "lateChallenge": {
+                    "value": {
+                      "error": "That took too long. Please try again."
+                    }
+                  },
+                  "badKey": {
+                    "value": {
+                      "error": "This computer's key isn't valid."
+                    }
+                  },
+                  "badBody": {
+                    "value": {
+                      "error": "Json deserialize error: missing field `email` at line 1 column 2"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/auth/login": {
+      "post": {
+        "operationId": "login",
+        "tags": [
+          "Accounts"
+        ],
+        "summary": "Sign this computer in",
+        "description": "A computer belongs to one account at a time, so signing in elsewhere takes it off the account it was on. Signing in again on the same account keeps the computer's entry and ends its old token.\n\nWhen the computer is new to the account, the owner gets an email.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Login"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "This computer is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The proof was refused, or the account is full.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                },
+                "examples": {
+                  "lateChallenge": {
+                    "value": {
+                      "error": "That took too long. Please try again."
+                    }
+                  },
+                  "badKey": {
+                    "value": {
+                      "error": "This computer's key isn't valid."
+                    }
+                  },
+                  "tooManyComputers": {
+                    "value": {
+                      "error": "This account already has 100 computers. Remove one first."
+                    }
+                  },
+                  "badBody": {
+                    "value": {
+                      "error": "Json deserialize error: missing field `email` at line 1 column 2"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Wrong email or password. The answer is the same when there is no such account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                },
+                "examples": {
+                  "wrong": {
+                    "value": {
+                      "error": "Wrong email or password."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many wrong tries: 10 an hour for one address from one place, 100 an hour for one address, or 60 an hour from one place.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                },
+                "examples": {
+                  "tries": {
+                    "value": {
+                      "error": "Too many tries. Wait an hour, or reset your password."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/auth/logout": {
+      "post": {
+        "operationId": "logout",
+        "tags": [
+          "Accounts"
+        ],
+        "summary": "Sign this computer out",
+        "description": "Also takes it off the account and ends everything it was shared with.",
+        "responses": {
+          "204": {
+            "description": "Signed out."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/auth/forgot": {
+      "post": {
+        "operationId": "forgot",
+        "tags": [
+          "Accounts"
+        ],
+        "summary": "Ask for a code to reset the password",
+        "description": "The answer is the same whether or not the address has an account. An email is only sent when it does.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Forgot"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "If there is an account, an email is on its way.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeSent"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The address was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                },
+                "examples": {
+                  "badEmail": {
+                    "value": {
+                      "error": "That doesn't look like an email address."
+                    }
+                  },
+                  "badBody": {
+                    "value": {
+                      "error": "Json deserialize error: missing field `email` at line 1 column 2"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many codes were requested: 1 a minute, 5 an hour and 10 a day for each address, and 20 an hour from one place.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                },
+                "examples": {
+                  "minute": {
+                    "value": {
+                      "error": "We just sent a code. Wait a minute before asking for another."
+                    }
+                  },
+                  "hour": {
+                    "value": {
+                      "error": "Too many codes requested. Try again in an hour."
+                    }
+                  },
+                  "day": {
+                    "value": {
+                      "error": "Too many codes requested. Try again tomorrow."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/auth/reset": {
+      "post": {
+        "operationId": "reset",
+        "tags": [
+          "Accounts"
+        ],
+        "summary": "Choose a new password",
+        "description": "Uses up the code from `POST /auth/forgot` and signs out every computer of the account, which also ends all sharing.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Reset"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "The password was changed."
+          },
+          "400": {
+            "description": "The code or the password was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                },
+                "examples": {
+                  "wrongCode": {
+                    "value": {
+                      "error": "That code is wrong or has expired."
+                    }
+                  },
+                  "shortPassword": {
+                    "value": {
+                      "error": "Use at least 10 characters for your password."
+                    }
+                  },
+                  "badBody": {
+                    "value": {
+                      "error": "Json deserialize error: missing field `email` at line 1 column 2"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/me": {
+      "get": {
+        "operationId": "getMe",
+        "tags": [
+          "Accounts"
+        ],
+        "summary": "See who is signed in",
+        "responses": {
+          "200": {
+            "description": "The account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Account"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/overview": {
+      "get": {
+        "operationId": "getOverview",
+        "tags": [
+          "Live"
+        ],
+        "summary": "Get everything about the account",
+        "description": "The same as the `overview` message of `GET /ws`. Apps should use that one, which also reports changes.",
+        "responses": {
+          "200": {
+            "description": "The current state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Overview"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/ws": {
+      "get": {
+        "operationId": "connect",
+        "tags": [
+          "Live"
+        ],
+        "summary": "Stay online and follow changes",
+        "description": "A WebSocket. The computer is online for as long as it is connected. Connecting again closes the previous connection of the same computer.\n\nThe server sends each `ServerMessage` as text: an `overview` at first and whenever something in it changes, and `signed_out` when the token stops working, after which it closes the connection. Apps must ignore types they don't know, and don't send any messages themselves.\n\nThe server pings every 20 seconds and closes the connection after 50 seconds without a sign of life.",
+        "parameters": [
+          {
+            "name": "Upgrade",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "websocket"
+            }
+          },
+          {
+            "name": "Sec-WebSocket-Version",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "13"
+            }
+          },
+          {
+            "name": "Sec-WebSocket-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "Connected. Each text message is a `ServerMessage`.",
+            "x-message-schema": {
+              "$ref": "#/components/schemas/ServerMessage"
+            }
+          },
+          "400": {
+            "description": "The request isn't a valid WebSocket handshake."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/devices/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "The computer.",
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "patch": {
+        "operationId": "renameDevice",
+        "tags": [
+          "Computers"
+        ],
+        "summary": "Rename a computer",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Rename"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Renamed."
+          },
+          "400": {
+            "description": "The name was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                },
+                "examples": {
+                  "name": {
+                    "value": {
+                      "error": "Names have 1 to 64 characters."
+                    }
+                  },
+                  "badBody": {
+                    "value": {
+                      "error": "Json deserialize error: missing field `email` at line 1 column 2"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/DeviceNotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeDevice",
+        "tags": [
+          "Computers"
+        ],
+        "summary": "Remove a computer",
+        "description": "Signs it out at once and ends everything it was shared with.",
+        "responses": {
+          "204": {
+            "description": "Removed."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/DeviceNotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/devices/{id}/friends/{friend}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "One of the account's own computers.",
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "friend",
+          "in": "path",
+          "required": true,
+          "description": "The friend's account.",
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "put": {
+        "operationId": "shareDevice",
+        "tags": [
+          "Friends"
+        ],
+        "summary": "Let a friend use a computer",
+        "description": "Fine to repeat.",
+        "responses": {
+          "204": {
+            "description": "Shared."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "The computer isn't on this account, or the other account isn't a friend.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                },
+                "examples": {
+                  "notAllowed": {
+                    "value": {
+                      "error": "You can only share your own computers, and only with friends."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "unshareDevice",
+        "tags": [
+          "Friends"
+        ],
+        "summary": "Stop sharing a computer with a friend",
+        "description": "Fine to repeat. Also answers 204 when it wasn't shared.",
+        "responses": {
+          "204": {
+            "description": "Not shared any more."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/friends": {
+      "post": {
+        "operationId": "invite",
+        "tags": [
+          "Friends"
+        ],
+        "summary": "Invite someone to be friends",
+        "description": "Sends an email the first time an address is invited. The answer never tells whether the address has an account: the invitation waits until someone signs up with it.\n\nInviting someone who has already invited this account makes the two friends at once.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Invite"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Invited, or friends already if the other side had asked first."
+          },
+          "400": {
+            "description": "The invitation was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                },
+                "examples": {
+                  "badEmail": {
+                    "value": {
+                      "error": "That doesn't look like an email address."
+                    }
+                  },
+                  "self": {
+                    "value": {
+                      "error": "That's your own address."
+                    }
+                  },
+                  "already": {
+                    "value": {
+                      "error": "You're already friends."
+                    }
+                  },
+                  "tooManyWaiting": {
+                    "value": {
+                      "error": "Too many invitations are waiting for an answer. Take one back first."
+                    }
+                  },
+                  "tooManyFriends": {
+                    "value": {
+                      "error": "You already have 100 friends."
+                    }
+                  },
+                  "badBody": {
+                    "value": {
+                      "error": "Json deserialize error: missing field `email` at line 1 column 2"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "description": "More than 20 invitations in a day.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                },
+                "examples": {
+                  "day": {
+                    "value": {
+                      "error": "You've invited a lot of people today. Try again tomorrow."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/friends/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "The friend's account.",
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "delete": {
+        "operationId": "unfriend",
+        "tags": [
+          "Friends"
+        ],
+        "summary": "End a friendship",
+        "description": "Also ends all sharing between the two, in both directions.",
+        "responses": {
+          "204": {
+            "description": "Not friends any more."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "There is no such friend.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                },
+                "examples": {
+                  "notFriends": {
+                    "value": {
+                      "error": "You aren't friends."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/friend-requests/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "The invitation.",
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "put": {
+        "operationId": "acceptInvitation",
+        "tags": [
+          "Friends"
+        ],
+        "summary": "Accept an invitation",
+        "description": "Only for invitations this account received.",
+        "responses": {
+          "204": {
+            "description": "Friends now."
+          },
+          "400": {
+            "description": "One side already has 100 friends.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                },
+                "examples": {
+                  "mine": {
+                    "value": {
+                      "error": "You already have 100 friends."
+                    }
+                  },
+                  "theirs": {
+                    "value": {
+                      "error": "They already have 100 friends."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/InvitationNotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "dismissInvitation",
+        "tags": [
+          "Friends"
+        ],
+        "summary": "Decline an invitation, or take one back",
+        "description": "Declines an invitation this account received, or takes back one it sent. The sender isn't told about a decline and keeps seeing the invitation as waiting.",
+        "responses": {
+          "204": {
+            "description": "Dismissed."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/InvitationNotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "token": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "The token of a signed-in computer, from `verify` or `login`."
+      }
+    },
+    "responses": {
+      "Unauthorized": {
+        "description": "The token is missing or stopped working. Sign in again.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Failure"
+            },
+            "examples": {
+              "missing": {
+                "value": {
+                  "error": "Please sign in."
+                }
+              },
+              "stopped": {
+                "value": {
+                  "error": "Please sign in again."
+                }
+              }
+            }
+          }
+        }
+      },
+      "DeviceNotFound": {
+        "description": "The computer isn't on this account.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Failure"
+            },
+            "examples": {
+              "notFound": {
+                "value": {
+                  "error": "That computer isn't on your account."
+                }
+              }
+            }
+          }
+        }
+      },
+      "InvitationNotFound": {
+        "description": "The invitation was answered or taken back, or isn't for this account.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Failure"
+            },
+            "examples": {
+              "notFound": {
+                "value": {
+                  "error": "That invitation isn't there any more."
+                }
+              }
+            }
+          }
+        }
+      },
+      "InternalError": {
+        "description": "Something went wrong on the server.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Failure"
+            },
+            "examples": {
+              "internal": {
+                "value": {
+                  "error": "Something went wrong on our side. Please try again."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Failure": {
+        "type": "object",
+        "description": "What a failed request answers.",
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "What went wrong, in words for the user."
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "Health": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Always `ok`. Otherwise the request fails.",
+            "const": "ok"
+          },
+          "version": {
+            "type": "string",
+            "description": "Version and build date of the API.",
+            "examples": [
+              "0.1.0+20261229.048889"
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "version"
+        ]
+      },
+      "Challenge": {
+        "type": "object",
+        "description": "Something for a computer to sign.",
+        "properties": {
+          "challenge": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{112}$",
+            "description": "Send it back unchanged."
+          }
+        },
+        "required": [
+          "challenge"
+        ]
+      },
+      "DeviceProof": {
+        "type": "object",
+        "description": "The computer that signs in, and proof that it holds its key.",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Only used when the computer is new to the account. Control characters are removed and it is cut to 64 characters.",
+            "examples": [
+              "Living room"
+            ]
+          },
+          "system": {
+            "$ref": "#/components/schemas/System"
+          },
+          "key": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "The Ed25519 public key, in lowercase hexadecimal."
+          },
+          "challenge": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{112}$",
+            "description": "From `GET /auth/challenge`."
+          },
+          "signature": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{128}$",
+            "description": "Ed25519 signature, in lowercase hexadecimal, of these three lines joined by `\\n`, without one at the end: `zestrel device 1`, the challenge, and the email address in lowercase without surrounding spaces."
+          }
+        },
+        "required": [
+          "name",
+          "system",
+          "key",
+          "challenge",
+          "signature"
+        ]
+      },
+      "System": {
+        "type": "string",
+        "description": "Unknown values are read as `other`.",
+        "enum": [
+          "windows",
+          "macos",
+          "linux",
+          "other"
+        ]
+      },
+      "Email": {
+        "type": "string",
+        "description": "Compared in lowercase, without surrounding spaces.",
+        "format": "email",
+        "maxLength": 254,
+        "examples": [
+          "you@example.com"
+        ]
+      },
+      "NewPassword": {
+        "type": "string",
+        "format": "password",
+        "minLength": 10,
+        "maxLength": 128
+      },
+      "Code": {
+        "type": "string",
+        "description": "The 6 digits from the email.",
+        "pattern": "^[0-9]{6}$",
+        "examples": [
+          "123456"
+        ]
+      },
+      "Register": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "$ref": "#/components/schemas/Email"
+          },
+          "password": {
+            "$ref": "#/components/schemas/NewPassword"
+          }
+        },
+        "required": [
+          "email",
+          "password"
+        ]
+      },
+      "CodeSent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Send it along with the code. Given even when no code was sent."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "Verify": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "From `POST /auth/register`."
+          },
+          "code": {
+            "$ref": "#/components/schemas/Code"
+          },
+          "device": {
+            "$ref": "#/components/schemas/DeviceProof"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "device"
+        ]
+      },
+      "Login": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "$ref": "#/components/schemas/Email"
+          },
+          "password": {
+            "type": "string",
+            "format": "password"
+          },
+          "device": {
+            "$ref": "#/components/schemas/DeviceProof"
+          }
+        },
+        "required": [
+          "email",
+          "password",
+          "device"
+        ]
+      },
+      "Forgot": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "$ref": "#/components/schemas/Email"
+          }
+        },
+        "required": [
+          "email"
+        ]
+      },
+      "Reset": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "From `POST /auth/forgot`."
+          },
+          "code": {
+            "$ref": "#/components/schemas/Code"
+          },
+          "password": {
+            "$ref": "#/components/schemas/NewPassword"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "password"
+        ]
+      },
+      "Account": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "$ref": "#/components/schemas/Email"
+          }
+        },
+        "required": [
+          "email"
+        ]
+      },
+      "Session": {
+        "type": "object",
+        "description": "A signed-in computer.",
+        "properties": {
+          "token": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Secret. The server only keeps its hash."
+          },
+          "device": {
+            "type": "string",
+            "format": "uuid",
+            "description": "This computer's entry."
+          },
+          "account": {
+            "$ref": "#/components/schemas/Account"
+          }
+        },
+        "required": [
+          "token",
+          "device",
+          "account"
+        ]
+      },
+      "Rename": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Surrounding spaces are removed. No control characters.",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "Invite": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "$ref": "#/components/schemas/Email"
+          }
+        },
+        "required": [
+          "email"
+        ]
+      },
+      "Device": {
+        "type": "object",
+        "description": "One of the account's own computers.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "system": {
+            "$ref": "#/components/schemas/System"
+          },
+          "key": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Its Ed25519 public key."
+          },
+          "online": {
+            "type": "boolean"
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The public IP address it was last seen at."
+          },
+          "last_seen": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds since 1970."
+          },
+          "shared_with": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The friends who may use it, by account."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "system",
+          "key",
+          "online",
+          "address",
+          "last_seen",
+          "shared_with"
+        ]
+      },
+      "SharedDevice": {
+        "type": "object",
+        "description": "A friend's computer that this account may use.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "owner": {
+            "type": "string",
+            "description": "The friend's email address.",
+            "format": "email"
+          },
+          "name": {
+            "type": "string"
+          },
+          "system": {
+            "$ref": "#/components/schemas/System"
+          },
+          "online": {
+            "type": "boolean"
+          },
+          "last_seen": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds since 1970."
+          }
+        },
+        "required": [
+          "id",
+          "owner",
+          "name",
+          "system",
+          "online",
+          "last_seen"
+        ]
+      },
+      "Friend": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The account."
+          },
+          "email": {
+            "$ref": "#/components/schemas/Email"
+          }
+        },
+        "required": [
+          "id",
+          "email"
+        ]
+      },
+      "FriendRequest": {
+        "type": "object",
+        "description": "An invitation that waits for an answer.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The invitation."
+          },
+          "email": {
+            "type": "string",
+            "description": "The address of the other side.",
+            "format": "email"
+          }
+        },
+        "required": [
+          "id",
+          "email"
+        ]
+      },
+      "Overview": {
+        "type": "object",
+        "description": "Everything the app shows about an account.",
+        "properties": {
+          "devices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Device"
+            }
+          },
+          "shared": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SharedDevice"
+            },
+            "description": "What friends share with this account."
+          },
+          "friends": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Friend"
+            }
+          },
+          "received": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FriendRequest"
+            },
+            "description": "Invitations to answer."
+          },
+          "sent": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FriendRequest"
+            },
+            "description": "Invitations the other side has not accepted."
+          }
+        },
+        "required": [
+          "devices",
+          "shared",
+          "friends",
+          "received",
+          "sent"
+        ]
+      },
+      "ServerMessage": {
+        "description": "Sent over the WebSocket at `/ws`.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/OverviewMessage"
+          },
+          {
+            "$ref": "#/components/schemas/SignedOutMessage"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "type",
+          "mapping": {
+            "overview": "#/components/schemas/OverviewMessage",
+            "signed_out": "#/components/schemas/SignedOutMessage"
+          }
+        }
+      },
+      "OverviewMessage": {
+        "description": "The current state, sent at first and after each change.",
+        "allOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "overview"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          {
+            "$ref": "#/components/schemas/Overview"
+          }
+        ]
+      },
+      "SignedOutMessage": {
+        "type": "object",
+        "description": "The token stopped working. The connection closes after this.",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "signed_out"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      }
+    }
+  },
+  "x-apikitten-name": "Zestrel API"
+}

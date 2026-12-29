@@ -1,0 +1,255 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Zestrel",
+    "version": "0.1.0",
+    "summary": "Passes traffic along when two computers can't connect directly",
+    "description": "The relay of Zestrel, built on iroh-relay 1.7. It passes encrypted traffic between two computers that can't reach each other directly, and can't read it.\n\nOnly `/relay` carries traffic, in iroh's own binary protocol, so apps connect with the iroh library and not by hand. The other paths are for checking that the relay is up. Unknown paths answer 404 with the text `Not Found`."
+  },
+  "servers": [
+    {
+      "url": "https://relay.zestrel.app",
+      "description": "Production"
+    },
+    {
+      "url": "http://localhost:8091",
+      "description": "Development"
+    }
+  ],
+  "tags": [
+    {
+      "name": "Relay",
+      "description": "iroh's relay protocol."
+    },
+    {
+      "name": "Status"
+    }
+  ],
+  "paths": {
+    "/relay": {
+      "get": {
+        "operationId": "connect",
+        "tags": [
+          "Relay"
+        ],
+        "summary": "Relay traffic for one computer",
+        "description": "A WebSocket with binary messages in iroh's relay protocol. After connecting, the computer proves that it holds its Ed25519 key. From version 3 on, that proof also covers the relay's address, so apps must connect to exactly the address in `RELAY_URL`.\n\nThe access token is checked **after** the 101 answer. A missing or wrong one ends the connection inside the relay protocol, not with an HTTP status.\n\nWhat each computer sends is limited to 50 Mbit/s unless `RELAY_CLIENT_MEGABITS` says otherwise.",
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "tokenInQuery": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Upgrade",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "websocket"
+            }
+          },
+          {
+            "name": "Sec-WebSocket-Version",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "13"
+            }
+          },
+          {
+            "name": "Sec-WebSocket-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Sec-WebSocket-Protocol",
+            "in": "header",
+            "required": true,
+            "description": "The protocol versions the app knows, separated by commas. The relay picks the newest one both know.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "iroh-relay-v3, iroh-relay-v2"
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "Connected.",
+            "headers": {
+              "Sec-WebSocket-Protocol": {
+                "description": "The version the relay picked.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "iroh-relay-v1",
+                    "iroh-relay-v2",
+                    "iroh-relay-v3"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request isn't a valid WebSocket handshake.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "The relay knows none of the offered versions.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "headers": {
+              "Sec-WebSocket-Protocol": {
+                "description": "The versions it does know.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ping": {
+      "get": {
+        "operationId": "ping",
+        "tags": [
+          "Status"
+        ],
+        "summary": "Measure how far away the relay is",
+        "description": "Answers with nothing, as fast as it can. Allowed from any website.",
+        "responses": {
+          "200": {
+            "description": "The relay is up. The body is empty.",
+            "headers": {
+              "Access-Control-Allow-Origin": {
+                "schema": {
+                  "type": "string",
+                  "const": "*"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/healthz": {
+      "get": {
+        "operationId": "getHealth",
+        "tags": [
+          "Status"
+        ],
+        "summary": "Check that the relay is up",
+        "responses": {
+          "200": {
+            "description": "It is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/": {
+      "get": {
+        "operationId": "getIndex",
+        "tags": [
+          "Status"
+        ],
+        "summary": "iroh's page for people who open the address in a browser",
+        "description": "Also at `/index.html`.",
+        "responses": {
+          "200": {
+            "description": "A static page.",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/robots.txt": {
+      "get": {
+        "operationId": "getRobots",
+        "tags": [
+          "Status"
+        ],
+        "summary": "Tell search engines to stay away",
+        "responses": {
+          "200": {
+            "description": "Plain text, sent without a content type."
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "token": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "The shared token from `RELAY_ACCESS_TOKEN`. In development it is `development` unless set."
+      },
+      "tokenInQuery": {
+        "type": "apiKey",
+        "in": "query",
+        "name": "token",
+        "description": "The same token, for browsers, which can't set headers on a WebSocket. Addresses end up in logs, so use the header where possible."
+      }
+    },
+    "schemas": {
+      "Health": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "ok"
+          },
+          "version": {
+            "type": "string",
+            "description": "Version of iroh-relay, not of Zestrel.",
+            "examples": [
+              "1.7.0"
+            ]
+          },
+          "git_hash": {
+            "type": "string",
+            "description": "Always `unknown`."
+          }
+        },
+        "required": [
+          "status",
+          "version",
+          "git_hash"
+        ]
+      }
+    }
+  },
+  "x-apikitten-name": "Zestrel Relay"
+}
