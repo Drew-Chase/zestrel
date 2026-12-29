@@ -1,0 +1,49 @@
+name: Deploy API and relay
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "apps/server/**"
+      - "apps/relay/**"
+      - "crates/hosting/**"
+      - "crates/protocol/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - "tools/deploy.sh"
+      - ".github/workflows/deploy-hosted.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-hosted
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+      - run: just deploy-deps
+      - run: just db-up
+      - run: just test zestrel_hosting
+      - run: just test zestrel_relay
+      - run: just test zestrel_server
+      - run: just deploy-hosted
+        env:
+          # The server's certificate is self-signed. Update this when it is renewed.
+          FTP_CERT_FINGERPRINT: "D4:63:47:9C:DC:AC:72:57:BC:C1:6A:47:F0:D7:16:C5:33:4C:FF:C3"
+          FTP_HOST: ${{ secrets.WEBSITE_FTP_HOST }}
+          FTP_USERNAME: ${{ secrets.WEBSITE_FTP_USERNAME }}
+          LFTP_PASSWORD: ${{ secrets.WEBSITE_FTP_PASSWORD }}

@@ -3,6 +3,8 @@ set shell := ["bash", "-c"]
 
 database := "docker compose -f .docker/mysql.compose.yaml"
 
+hosted_target := "x86_64-unknown-linux-musl"
+
 export DATABASE_URL := env("DATABASE_URL", "mysql://root:root@127.0.0.1:13106/zestrel")
 
 [private]
@@ -14,10 +16,26 @@ export DATABASE_URL := env("DATABASE_URL", "mysql://root:root@127.0.0.1:13106/ze
 dev:
     cargo run --package zestrel
 
-[doc("Runs the API at http://127.0.0.1:8080/api/, starting the database first")]
+[doc("Runs the API at http://127.0.0.1:8090/api/, starting the database first")]
 [group("develop")]
 dev-server: db-up
     cargo run --package zestrel_server
+
+[doc("Runs the relay at http://127.0.0.1:8091/")]
+[group("develop")]
+dev-relay:
+    cargo run --package zestrel_relay
+
+[doc("Runs the website at http://localhost:3000/ and reloads it on changes")]
+[group("develop")]
+[working-directory("website")]
+dev-website: website-deps
+    pnpm run dev
+
+[private]
+[working-directory("website")]
+website-deps:
+    pnpm install --frozen-lockfile
 
 [doc("Starts the development database on port 13106")]
 [group("develop")]
@@ -85,3 +103,35 @@ build:
 [group("package")]
 build-server:
     cargo build --release --package zestrel_server
+
+[doc("Builds the API and the relay as static programs that run on any x86-64 Linux server")]
+[group("package")]
+[linux]
+build-hosted:
+    rustup target add {{hosted_target}}
+    cargo build --release --locked --target {{hosted_target}} --package zestrel_server --package zestrel_relay
+
+[doc("Builds the website into website/dist")]
+[group("package")]
+[working-directory("website")]
+build-website: website-deps
+    pnpm run build
+
+[doc("Installs what build-hosted and the deploy recipes need on Debian and Ubuntu")]
+[group("release")]
+[linux]
+deploy-deps:
+    sudo apt-get update
+    sudo apt-get install --yes --no-install-recommends musl-tools lftp
+
+[doc("Publishes the website. Needs FTP_HOST, FTP_USERNAME and LFTP_PASSWORD")]
+[group("release")]
+[linux]
+deploy-website: build-website
+    bash tools/deploy.sh website website/dist
+
+[doc("Publishes the API and the relay, which restart themselves. Needs FTP_HOST, FTP_USERNAME and LFTP_PASSWORD")]
+[group("release")]
+[linux]
+deploy-hosted: build-hosted
+    bash tools/deploy.sh programs target/{{hosted_target}}/release/zestrel_server target/{{hosted_target}}/release/zestrel_relay
