@@ -45,3 +45,4 @@ jobs:
           tool: just
       - run: just lint
       - run: just test zestrel
+      - run: just test zestrel_media

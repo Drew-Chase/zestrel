@@ -1,8 +1,9 @@
 //! Lists the graphics cards and what video they can encode and decode through Vulkan.
 
-use ash::vk;
-
+#[cfg(not(target_os = "macos"))]
 fn main() -> anyhow::Result<()> {
+    use ash::vk;
+
     unsafe {
         let entry = ash::Entry::load()?;
         let info = vk::ApplicationInfo::default().api_version(vk::API_VERSION_1_3);
@@ -45,3 +46,6 @@ fn main() -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(target_os = "macos")]
+fn main() {}
