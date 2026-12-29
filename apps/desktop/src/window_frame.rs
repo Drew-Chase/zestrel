@@ -42,7 +42,7 @@ impl Framed for Shell {
 /// A title bar with `content`. Only `handle` moves the window.
 pub fn title_bar<T: Framed>(handle: Div, content: Div, window: &mut Window, cx: &mut Context<T>) -> Div {
     let is_drawn_by_system = cfg!(target_os = "linux") && window.window_decorations() == Decorations::Server;
-    let has_buttons = !cfg!(target_os = "macos") && !is_drawn_by_system;
+    let has_buttons = !cfg!(target_os = "macos") && !is_drawn_by_system && !is_hyprland();
     let has_traffic_lights = cfg!(target_os = "macos") && !window.is_fullscreen();
     div()
         .flex()
@@ -68,6 +68,11 @@ impl Shell {
         let maker = div().text_size(px(12.)).text_color(theme::haze()).child(MAKER);
         title_bar(div().gap(px(10.)).child(name).child(maker), div(), window, cx)
     }
+}
+
+/// There, people arrange and close windows with the keyboard, so windows have no buttons for it.
+fn is_hyprland() -> bool {
+    cfg!(target_os = "linux") && std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
 }
 
 fn window_buttons<T: Framed>(
@@ -121,7 +126,7 @@ fn moves_window<T: Framed>(area: Div, cx: &mut Context<T>) -> Div {
         if event.click_count == 2 {
             if cfg!(target_os = "macos") {
                 window.titlebar_double_click();
-            } else {
+            } else if !is_hyprland() {
                 window.zoom_window();
             }
         }

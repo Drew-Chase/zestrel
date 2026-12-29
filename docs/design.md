@@ -37,6 +37,7 @@ else, regular and semibold. Both are under the SIL Open Font License.
 
 - The glow fills the window behind everything. Text sits on it directly or on a dark see-through card.
 - Cards have 26 px corners, buttons are pills.
+- Windows on Hyprland have no minimize, maximize or close button. People there use the keyboard for that.
 - An empty screen gets a large picture and one line that says what will be there.
 - Every picture is drawn by `website/scripts/artwork.js`. Change it and run `just artwork`, which writes them for the app,
   the website and the emails.
