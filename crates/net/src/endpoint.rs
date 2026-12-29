@@ -23,6 +23,8 @@ const GONE_AFTER: Duration = Duration::from_secs(10);
 const KEEP_ALIVE: Duration = Duration::from_secs(2);
 const CONNECT_LIMIT: Duration = Duration::from_secs(15);
 const MAX_MESSAGE: usize = 16 * 1024;
+/// Room for video that waits to be sent, in bytes.
+pub(crate) const QUEUE: usize = 4 << 20;
 
 /// This computer's place in the network. Others reach it by its key.
 #[derive(Clone)]
@@ -50,7 +52,7 @@ impl Network {
         let transport = QuicTransportConfig::builder()
             .congestion_controller_factory(Arc::new(RateFactory))
             // Video that doesn't fit is late anyway.
-            .datagram_send_buffer_size(4 << 20)
+            .datagram_send_buffer_size(QUEUE)
             .datagram_receive_buffer_size(Some(4 << 20))
             .max_concurrent_bidi_streams(VarInt::from_u32(4))
             .max_concurrent_uni_streams(VarInt::from_u32(4))

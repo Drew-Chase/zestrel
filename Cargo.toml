@@ -16,6 +16,7 @@ zestrel_hosting = { path = "crates/hosting" }
 zestrel_media = { path = "crates/media" }
 zestrel_net = { path = "crates/net" }
 zestrel_protocol = { path = "crates/protocol" }
+zestrel_session = { path = "crates/session" }
 
 gpui-kit = "1.1"
 data-encoding = "2"

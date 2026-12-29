@@ -1,0 +1,28 @@
+[package]
+name = "zestrel_session"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+zestrel_net.workspace = true
+zestrel_protocol.workspace = true
+anyhow = "1"
+data-encoding.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tracing.workspace = true
+uuid.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+zestrel_media.workspace = true
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_System_Power",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+iroh-base.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }

@@ -7,10 +7,10 @@ mod video;
 
 pub use endpoint::{Network, read_message, write_message};
 pub use iroh::SecretKey;
-pub use iroh::endpoint::{Connection, Incoming, RecvStream, SendStream};
+pub use iroh::endpoint::{Connection, ConnectionError, Incoming, RecvStream, SendStream};
 pub use messages::{Cursor, Input, MouseButton, Screen, ToHost, ToViewer};
 pub use rate::{Link, link};
-pub use video::{Assembler, Frame, FrameHeader, send_frame};
+pub use video::{Assembler, Frame, FrameHeader, send_frame, waiting};
 
 /// Error codes for closing a connection. The other side reads them.
 pub mod close {

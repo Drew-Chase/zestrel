@@ -64,6 +64,10 @@ impl Changes {
         }
     }
 
+    pub fn add_all(&mut self, other: &Self) {
+        other.0.iter().for_each(|area| self.add(*area));
+    }
+
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }

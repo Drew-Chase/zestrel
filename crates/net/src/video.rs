@@ -6,6 +6,8 @@ use anyhow::{Context, Result};
 use bytes::{Buf, BufMut, Bytes, BytesMut};
 use iroh::endpoint::Connection;
 
+use crate::endpoint::QUEUE;
+
 const HEADER: usize = 20;
 /// Fits everywhere. Larger ones would be lost on some networks.
 const MAX_PACKET: usize = 1200;
@@ -51,6 +53,11 @@ impl Shape {
             && self.extra <= self.count.saturating_add(8)
             && self.length as usize <= usize::from(self.count) * MAX_PACKET
     }
+}
+
+/// How many bytes of video still wait to be sent.
+pub fn waiting(connection: &Connection) -> usize {
+    QUEUE.saturating_sub(connection.datagram_send_buffer_space())
 }
 
 /// `extra_share` says how many packets are added for repairs, from 0 to 1.

@@ -12498,6 +12498,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "zestrel_session"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "data-encoding",
+ "iroh-base",
+ "tokio",
+ "tracing",
+ "uuid",
+ "windows 0.62.2",
+ "zestrel_media",
+ "zestrel_net",
+ "zestrel_protocol",
+]
+
+[[package]]
 name = "zgvariant"
 version = "2.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

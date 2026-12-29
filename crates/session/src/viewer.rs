@@ -1,0 +1,289 @@
+//! Watches and controls another computer.
+
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, mpsc};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use anyhow::Result;
+use tokio::sync::mpsc as queue;
+use tokio::task::JoinHandle;
+use tokio::time::sleep;
+use zestrel_net::{
+    Assembler, Connection, Cursor, Frame, Input, Network, RecvStream, Screen, SendStream, ToHost, ToViewer, close,
+    link, read_message, write_message,
+};
+use zestrel_protocol::Route;
+
+/// Pictures that wait for the decoder. With more it's too slow, and starting over helps.
+const MOST_WAITING: usize = 8;
+/// The last packets of a picture may arrive after the message about it.
+const LATE: Duration = Duration::from_millis(50);
+const KEYFRAME_PAUSE: Duration = Duration::from_millis(150);
+const GREETING_LIMIT: Duration = Duration::from_secs(10);
+
+/// Decodes and shows pictures. Made and used on a thread of its own.
+pub trait Show {
+    /// `is_late` means that a newer picture waits already, so showing this one is not worth it. After an error only
+    /// a keyframe helps.
+    fn show(&mut self, frame: &Frame, is_late: bool) -> Result<()>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Event {
+    Connected,
+    /// The other computer's monitors, and which one is shown.
+    Screens {
+        screens: Vec<Screen>,
+        shown: String,
+    },
+    Cursor(Cursor),
+    /// The last event.
+    Ended(Ended),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ended {
+    /// It doesn't answer.
+    Unreachable,
+    /// It wasn't told about this computer.
+    NotExpected,
+    /// Someone else is in a session with it.
+    Busy,
+    ByHost,
+    /// Its screen can't be shown.
+    HostFailed,
+    /// This computer can't show videos.
+    NoVideo,
+    Lost,
+}
+
+/// A session with another computer. Ends when it is dropped.
+pub struct Visit {
+    wishes: queue::UnboundedSender<ToHost>,
+    input: queue::UnboundedSender<Input>,
+    task: JoinHandle<()>,
+    connection: Arc<std::sync::OnceLock<Connection>>,
+}
+
+impl Visit {
+    /// `open` makes what shows the pictures. Needs a Tokio runtime.
+    pub fn start<S: Show>(
+        network: Network,
+        route: Route,
+        events: queue::UnboundedSender<Event>,
+        open: impl FnOnce() -> Result<S> + Send + 'static,
+    ) -> Self {
+        let (wishes, to_ask) = queue::unbounded_channel();
+        let (input, to_do) = queue::unbounded_channel();
+        let connection = Arc::<std::sync::OnceLock<Connection>>::default();
+        let (asking, known) = (wishes.clone(), connection.clone());
+        let task = tokio::spawn(async move {
+            let ended = match network.connect(&route).await {
+                Ok(connection) => {
+                    let _ = known.set(connection.clone());
+                    let work = Work {
+                        connection,
+                        events: events.clone(),
+                        asking,
+                    };
+                    work.run(open, to_ask, to_do).await
+                }
+                Err(error) => {
+                    tracing::warn!("no way to that computer: {error:#}");
+                    Ended::Unreachable
+                }
+            };
+            let _ = events.send(Event::Ended(ended));
+        });
+        Self {
+            wishes,
+            input,
+            task,
+            connection,
+        }
+    }
+
+    pub fn choose(&self, screen: String) {
+        let _ = self.wishes.send(ToHost::Choose { screen });
+    }
+
+    pub fn act(&self, input: Input) {
+        let _ = self.input.send(input);
+    }
+
+    /// How long a packet takes there and back, and whether it goes through the relay.
+    pub fn quality(&self) -> Option<(Duration, bool)> {
+        let link = link(self.connection.get()?)?;
+        Some((link.round_trip, link.is_relayed))
+    }
+}
+
+impl Drop for Visit {
+    fn drop(&mut self) {
+        self.task.abort();
+        if let Some(connection) = self.connection.get() {
+            connection.close(close::DONE.into(), b"");
+        }
+    }
+}
+
+struct Work {
+    connection: Connection,
+    events: queue::UnboundedSender<Event>,
+    asking: queue::UnboundedSender<ToHost>,
+}
+
+impl Work {
+    async fn run<S: Show>(
+        self,
+        open: impl FnOnce() -> Result<S> + Send + 'static,
+        to_ask: queue::UnboundedReceiver<ToHost>,
+        to_do: queue::UnboundedReceiver<Input>,
+    ) -> Ended {
+        let connection = &self.connection;
+        let (frames, waiting) = mpsc::sync_channel::<Frame>(MOST_WAITING);
+        let last_good = Arc::<AtomicU32>::default();
+        let (good, asking) = (last_good.clone(), self.asking.clone());
+        // Ends with `frames`.
+        let (failed, has_failed) = tokio::sync::oneshot::channel();
+        let shown = thread::Builder::new().name("video".to_owned()).spawn(move || {
+            if let Err(error) = show_all(open, &waiting, &good, &asking) {
+                tracing::error!("videos can't be shown: {error:#}");
+                let _ = failed.send(());
+            }
+        });
+        if shown.is_err() {
+            return Ended::NoVideo;
+        }
+        let work = async {
+            let greeting = async {
+                let (mut control, listening) = connection.open_bi().await?;
+                let mut input = connection.open_uni().await?;
+                // What is typed must not wait for anything.
+                input.set_priority(10)?;
+                // The host only learns of a stream once something arrives on it.
+                write_message(&mut control, &ToHost::Keyframe).await?;
+                write_message(&mut input, &Input::ReleaseAll).await?;
+                anyhow::Ok((control, listening, input))
+            };
+            let (control, listening, input) = tokio::time::timeout(GREETING_LIMIT, greeting).await??;
+            let _ = self.events.send(Event::Connected);
+            tokio::select! {
+                result = ask(control, to_ask) => result,
+                result = act(input, to_do) => result,
+                result = self.listen(listening, &last_good) => result,
+                result = watch(connection, frames) => result,
+                reason = connection.closed() => Err(reason.into()),
+            }
+        };
+        tokio::select! {
+            result = work => if let Err(error) = result {
+                tracing::debug!("the session ended: {error:#}");
+            },
+            Ok(()) = has_failed => {
+                connection.close(close::DONE.into(), b"");
+                return Ended::NoVideo;
+            }
+        }
+        why(connection)
+    }
+
+    async fn listen(&self, mut stream: RecvStream, last_good: &Arc<AtomicU32>) -> Result<()> {
+        loop {
+            let event = match read_message(&mut stream).await? {
+                ToViewer::Screens { screens, shown } => Event::Screens { screens, shown },
+                ToViewer::Cursor { cursor } => Event::Cursor(cursor),
+                ToViewer::Still { frame } => {
+                    let (last_good, asking) = (last_good.clone(), self.asking.clone());
+                    tokio::spawn(async move {
+                        sleep(LATE).await;
+                        if last_good.load(Ordering::Relaxed) < frame {
+                            let _ = asking.send(ToHost::Keyframe);
+                        }
+                    });
+                    continue;
+                }
+                ToViewer::Unknown => continue,
+            };
+            let _ = self.events.send(event);
+        }
+    }
+}
+
+async fn ask(mut stream: SendStream, mut wishes: queue::UnboundedReceiver<ToHost>) -> Result<()> {
+    while let Some(wish) = wishes.recv().await {
+        write_message(&mut stream, &wish).await?;
+    }
+    Ok(())
+}
+
+async fn act(mut stream: SendStream, mut inputs: queue::UnboundedReceiver<Input>) -> Result<()> {
+    let mut waiting = Vec::new();
+    while inputs.recv_many(&mut waiting, 64).await > 0 {
+        for (index, input) in waiting.iter().enumerate() {
+            // After a pause of the network, only the newest place of the pointer matters.
+            let is_old = matches!(
+                (input, waiting.get(index + 1)),
+                (Input::Move { .. }, Some(Input::Move { .. }))
+            );
+            if !is_old {
+                write_message(&mut stream, input).await?;
+            }
+        }
+        waiting.clear();
+    }
+    Ok(())
+}
+
+async fn watch(connection: &Connection, frames: mpsc::SyncSender<Frame>) -> Result<()> {
+    let mut assembler = Assembler::default();
+    loop {
+        let packet = connection.read_datagram().await?;
+        if let Some(frame) = assembler.add(packet) {
+            // A missing one is noticed by the decoder, which then asks for a keyframe.
+            let _ = frames.try_send(frame);
+        }
+    }
+}
+
+fn show_all<S: Show>(
+    open: impl FnOnce() -> Result<S>,
+    waiting: &mpsc::Receiver<Frame>,
+    last_good: &AtomicU32,
+    asking: &queue::UnboundedSender<ToHost>,
+) -> Result<()> {
+    let mut show = open()?;
+    let mut asked: Option<Instant> = None;
+    let mut next = waiting.recv().ok();
+    while let Some(frame) = next.take() {
+        let newer = waiting.try_recv().ok();
+        match show.show(&frame, newer.is_some()) {
+            Ok(()) => last_good.store(frame.header.id, Ordering::Relaxed),
+            Err(error) => {
+                tracing::debug!("picture {} is unusable: {error:#}", frame.header.id);
+                if asked.is_none_or(|at| at.elapsed() > KEYFRAME_PAUSE) {
+                    asked = Some(Instant::now());
+                    let _ = asking.send(ToHost::Keyframe);
+                }
+            }
+        }
+        next = newer.or_else(|| waiting.recv().ok());
+    }
+    Ok(())
+}
+
+fn why(connection: &Connection) -> Ended {
+    use zestrel_net::ConnectionError;
+    let Some(ConnectionError::ApplicationClosed(reason)) = connection.close_reason() else {
+        connection.close(close::DONE.into(), b"");
+        return Ended::Lost;
+    };
+    match u32::try_from(reason.error_code.into_inner()) {
+        Ok(close::NOT_EXPECTED) => Ended::NotExpected,
+        Ok(close::BUSY) => Ended::Busy,
+        Ok(close::ENDED_BY_HOST | close::DONE) => Ended::ByHost,
+        Ok(close::FAILED) => Ended::HostFailed,
+        _ => Ended::Lost,
+    }
+}
