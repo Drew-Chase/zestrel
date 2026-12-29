@@ -90,11 +90,11 @@ fn write_session(session: Option<&Session>) -> keyring::Result<()> {
 }
 
 fn entry(name: &str) -> keyring::Result<Entry> {
-    Entry::new(&service(), name)
+    Entry::new(&program_name(), name)
 }
 
-/// Development builds have their own entries. `ZESTREL_PROFILE` lets two of them run as two computers.
-fn service() -> String {
+/// Development builds keep their own things. `ZESTREL_PROFILE` lets two of them run as two computers.
+pub fn program_name() -> String {
     if !cfg!(debug_assertions) {
         return NAME.to_owned();
     }

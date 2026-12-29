@@ -150,5 +150,7 @@ const files = await picture(exchange()).webp({quality: 90}).toBuffer();
 for (const folder of [APP, SITE]) {
   for (const [name, data] of [["wing", wings], ["glow", sky], ["exchange", files], ["computer", screen]]) await writeFile(`${folder}/${name}.webp`, data);
 }
+// For the corner of the screen where Windows shows running programs.
+await writeFile(`${APP}/icon.png`, await sharp("public/icon.svg", {density: 288}).resize(64).png().toBuffer());
 await mkdir(SERVER, {recursive: true});
 await writeFile(`${SERVER}/mail.jpg`, await banner());

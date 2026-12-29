@@ -4,14 +4,29 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
-use zestrel_brand::NAME;
+
+use crate::identity;
 
 /// What the user chose, kept as JSON. Unknown or damaged files fall back to the defaults.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     /// Use the system's title bar and buttons instead of our own.
     pub system_window_frame: bool,
+    /// Lets the user's other computers, and those of chosen friends, control this one.
+    pub may_be_controlled: bool,
+    /// Starts without a window when the user signs in to this computer.
+    pub starts_with_system: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            system_window_frame: false,
+            may_be_controlled: true,
+            starts_with_system: true,
+        }
+    }
 }
 
 impl Settings {
@@ -47,12 +62,11 @@ impl Settings {
 }
 
 fn path() -> Option<PathBuf> {
-    let folder = if cfg!(debug_assertions) {
-        format!("{NAME} Dev")
-    } else {
-        NAME.to_owned()
-    };
-    Some(ProjectDirs::from("", "", &folder)?.config_dir().join("settings.json"))
+    Some(
+        ProjectDirs::from("", "", &identity::program_name())?
+            .config_dir()
+            .join("settings.json"),
+    )
 }
 
 #[cfg(test)]
@@ -66,6 +80,8 @@ mod tests {
         assert_eq!(Settings::read(&path), Settings::default());
         let settings = Settings {
             system_window_frame: true,
+            may_be_controlled: false,
+            starts_with_system: false,
         };
         settings.write(&path).unwrap();
         settings.write(&path).unwrap();

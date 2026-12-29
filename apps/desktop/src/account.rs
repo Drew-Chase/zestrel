@@ -7,9 +7,10 @@ use gpui_kit::{AppContext, Context, Entity, SharedString, Subscription, Task, Wi
 use uuid::Uuid;
 use zestrel_client::{Error, Live, Result};
 use zestrel_protocol::{Device, Overview, Session};
+use zestrel_session::Guest;
 
 use crate::identity::Identity;
-use crate::online::{request, stay_online};
+use crate::online::{Line, News, go_online, request};
 use crate::security::SecurityCard;
 use crate::shell::{Page, Shell};
 use crate::sign_in::{SignIn, SignedIn};
@@ -37,6 +38,9 @@ pub struct Online {
     pub removing: Option<Uuid>,
     pub problem: Option<SharedString>,
     pub is_leaving: bool,
+    pub line: Line,
+    /// Who is connected to this computer.
+    pub guests: Vec<Guest>,
     _updates: Task<()>,
     _clock: Task<()>,
     _enter: Subscription,
@@ -73,13 +77,25 @@ impl Shell {
         let _signed_in = cx.subscribe_in(&form, window, |shell, _, SignedIn(session), window, cx| {
             shell.enter(session.clone(), window, cx);
         });
+        self.close_sessions(cx);
         self.account = Account::SignedOut { form, _signed_in };
+        #[cfg(windows)]
+        {
+            // Nobody can connect now, and only the user can change that.
+            crate::background::start_with_system(false);
+            crate::background::show(window);
+        }
+        self.indicate(cx);
         self.page = Page::Computers;
         cx.notify();
     }
 
     fn enter(&mut self, session: Session, window: &mut Window, cx: &mut Context<Self>) {
-        let mut updates = stay_online(session.token.clone());
+        let Some(identity) = &self.identity else {
+            return;
+        };
+        let key = identity.computer.key.clone();
+        let (line, mut updates) = go_online(session.token.clone(), key, self.settings.may_be_controlled);
         let _updates = cx.spawn_in(window, async move |this, cx| {
             while let Some(update) = updates.recv().await {
                 let result = this.update_in(cx, |shell, window, cx| shell.follow(update, window, cx));
@@ -103,6 +119,8 @@ impl Shell {
                 shell.invite(window, cx);
             }
         });
+        #[cfg(windows)]
+        crate::background::start_with_system(self.settings.starts_with_system);
         let security = cx.new(|cx| SecurityCard::new(session.token.clone(), window, cx));
         self.account = Account::SignedIn(Box::new(Online {
             session,
@@ -114,6 +132,8 @@ impl Shell {
             removing: None,
             problem: None,
             is_leaving: false,
+            line,
+            guests: Vec::new(),
             _updates,
             _clock,
             _enter,
@@ -121,12 +141,12 @@ impl Shell {
         cx.notify();
     }
 
-    fn follow(&mut self, update: Live, window: &mut Window, cx: &mut Context<Self>) {
+    fn follow(&mut self, update: News, window: &mut Window, cx: &mut Context<Self>) {
         let Some(online) = self.online_mut() else {
             return;
         };
         match update {
-            Live::Overview(mut overview) => {
+            News::Live(Live::Overview(mut overview)) => {
                 sort(&mut overview.devices, online.session.device);
                 let is_listed = |id: Uuid| {
                     overview.devices.iter().any(|device| device.id == id)
@@ -137,9 +157,14 @@ impl Shell {
                 online.overview = Some(overview);
                 online.is_connected = true;
             }
-            Live::Disconnected => online.is_connected = false,
-            Live::SignedOut => self.was_signed_out(window, cx),
-            Live::Relay(_) | Live::Visitor(_) | Live::Dismiss(_) => {}
+            News::Live(Live::Disconnected) => online.is_connected = false,
+            News::Live(Live::SignedOut) => self.was_signed_out(window, cx),
+            // Handled beside the user interface.
+            News::Live(Live::Relay(_) | Live::Visitor(_) | Live::Dismiss(_)) => {}
+            News::Guests(guests) => {
+                online.guests = guests;
+                self.indicate(cx);
+            }
         }
         cx.notify();
     }

@@ -1,6 +1,6 @@
 use gpui_kit::{
-    AppContext, Context, InteractiveElement, IntoElement, ParentElement, Role, StatefulInteractiveElement, Styled,
-    TestSupportExt, Toggled, div, img, prelude::FluentBuilder, px, rgba,
+    AppContext, Context, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
+    StatefulInteractiveElement, Styled, TestSupportExt, Toggled, div, img, prelude::FluentBuilder, px, rgba,
 };
 use zestrel_brand::{MAKER, NAME};
 
@@ -26,29 +26,6 @@ impl Shell {
     }
 
     pub(crate) fn settings_page(&self, is_roomy: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let is_on = self.settings.system_window_frame;
-        let toggle = div()
-            .id("system frame")
-            .role(Role::Switch)
-            .aria_label("Use the system's window frame")
-            .aria_toggled(if is_on { Toggled::True } else { Toggled::False })
-            .tab_index(0)
-            .flex()
-            .flex_none()
-            .items_center()
-            .w(px(56.))
-            .h(px(32.))
-            .p(px(3.))
-            .rounded_full()
-            .border_2()
-            .border_color(theme::outline())
-            .bg(rgba(0xffffff1f))
-            .cursor_pointer()
-            .when(is_on, |toggle| toggle.justify_end().bg(theme::volt()))
-            .focus_visible(|toggle| toggle.border_color(theme::chalk()))
-            .on_click(cx.listener(|shell, _, _, cx| shell.toggle_system_frame(cx)))
-            .child(div().size(px(22.)).rounded_full().bg(theme::chalk()))
-            .test_support();
         let account = self.online().map(|online| {
             let action = if online.is_leaving {
                 "Signing out…"
@@ -80,22 +57,39 @@ impl Shell {
             .child(heading("Settings", is_roomy))
             .children(account)
             .children(self.online().map(|online| online.security.clone()))
-            .child(
-                card()
-                    .flex_none()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(20.))
-                    .max_w(px(580.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(card_title("Use the system's window frame"))
-                            .child(note(format!("Applies the next time you open {NAME}"))),
-                    )
-                    .child(toggle),
-            )
+            // Only Windows computers can be controlled so far.
+            .when(cfg!(windows), |page| {
+                page.child(switch(
+                    "Let others connect to this computer",
+                    "Your own computers, and friends you share it with. Closing the window doesn't stop this".into(),
+                    self.settings.may_be_controlled,
+                    |shell| {
+                        shell.settings.may_be_controlled ^= true;
+                        if let Some(online) = shell.online() {
+                            online.line.allow(shell.settings.may_be_controlled);
+                        }
+                    },
+                    cx,
+                ))
+                .child(switch(
+                    "Start with Windows",
+                    "In the background, so this computer can be reached".into(),
+                    self.settings.starts_with_system,
+                    |shell| {
+                        shell.settings.starts_with_system ^= true;
+                        #[cfg(windows)]
+                        crate::background::start_with_system(shell.settings.starts_with_system);
+                    },
+                    cx,
+                ))
+            })
+            .child(switch(
+                "Use the system's window frame",
+                format!("Applies the next time you open {NAME}").into(),
+                self.settings.system_window_frame,
+                |shell| shell.settings.system_window_frame ^= true,
+                cx,
+            ))
             .child(
                 card()
                     .flex_none()
@@ -105,8 +99,8 @@ impl Shell {
             )
     }
 
-    fn toggle_system_frame(&mut self, cx: &mut Context<Self>) {
-        self.settings.system_window_frame ^= true;
+    fn change_settings(&mut self, change: fn(&mut Self), cx: &mut Context<Self>) {
+        change(self);
         let settings = self.settings.clone();
         cx.background_spawn(async move {
             if let Err(error) = settings.save() {
@@ -116,4 +110,44 @@ impl Shell {
         .detach();
         cx.notify();
     }
+}
+
+/// A setting that is on or off. `change` switches it.
+fn switch(
+    title: &'static str,
+    text: SharedString,
+    is_on: bool,
+    change: fn(&mut Shell),
+    cx: &mut Context<Shell>,
+) -> impl IntoElement + use<> {
+    let toggle = div()
+        .id(title)
+        .role(Role::Switch)
+        .aria_label(title)
+        .aria_toggled(if is_on { Toggled::True } else { Toggled::False })
+        .tab_index(0)
+        .flex()
+        .flex_none()
+        .items_center()
+        .w(px(56.))
+        .h(px(32.))
+        .p(px(3.))
+        .rounded_full()
+        .border_2()
+        .border_color(theme::outline())
+        .bg(rgba(0xffffff1f))
+        .cursor_pointer()
+        .when(is_on, |toggle| toggle.justify_end().bg(theme::volt()))
+        .focus_visible(|toggle| toggle.border_color(theme::chalk()))
+        .on_click(cx.listener(move |shell, _, _, cx| shell.change_settings(change, cx)))
+        .child(div().size(px(22.)).rounded_full().bg(theme::chalk()))
+        .test_support();
+    card()
+        .flex_none()
+        .flex_row()
+        .items_center()
+        .gap(px(20.))
+        .max_w(px(580.))
+        .child(div().flex_1().min_w_0().child(card_title(title)).child(note(text)))
+        .child(toggle)
 }

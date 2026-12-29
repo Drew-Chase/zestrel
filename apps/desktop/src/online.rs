@@ -1,11 +1,17 @@
-//! Runs requests to the API beside the user interface.
+//! Everything about the network, beside the user interface: requests to the API, being online, and sessions.
 
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
+use std::time::Duration;
 
 use tokio::runtime::Runtime;
-use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::sync::watch;
+use uuid::Uuid;
 use zestrel_brand::API_URL;
-use zestrel_client::{Client, Error, Live, Result};
+use zestrel_client::{Client, Error, Live, Result, SecretKey};
+use zestrel_net::Network;
+use zestrel_protocol::{Hosting, Route};
+use zestrel_session::{Desk, Event, Guest, Host, Show, Visit};
 
 static RUNTIME: LazyLock<Runtime> = LazyLock::new(|| {
     tokio::runtime::Builder::new_multi_thread()
@@ -33,13 +39,216 @@ where
     })
 }
 
-/// Keeps this computer online until the receiver is dropped.
-pub fn stay_online(token: String) -> UnboundedReceiver<Live> {
-    let (sender, receiver) = unbounded_channel();
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum News {
+    Live(Live),
+    /// Who is connected to this computer now.
+    Guests(Vec<Guest>),
+}
+
+/// This computer's way to others, and theirs to this one. It goes offline when the last clone is dropped.
+#[derive(Clone)]
+pub struct Line {
+    token: String,
+    network: watch::Receiver<Option<Network>>,
+    may_host: Arc<watch::Sender<bool>>,
+    dismissals: UnboundedSender<()>,
+}
+
+/// Goes online. `may_host` lets others control this computer, if it can do that.
+pub fn go_online(token: String, key: SecretKey, may_host: bool) -> (Line, UnboundedReceiver<News>) {
+    let (news, received) = unbounded_channel();
+    let (dismissals, dismissed) = unbounded_channel();
+    let (opened, network) = watch::channel(None);
+    let (may_host, allowed) = watch::channel(may_host);
+    let line = Line {
+        token: token.clone(),
+        network,
+        may_host: Arc::new(may_host),
+        dismissals,
+    };
     RUNTIME.spawn(async move {
-        CLIENT
-            .stay_online(&token, sender, tokio::sync::watch::channel(None).1)
-            .await
+        let network = match Network::open(key).await {
+            Ok(network) => Some(network),
+            Err(error) => {
+                tracing::error!("no sessions are possible: {error:#}");
+                None
+            }
+        };
+        opened.send_replace(network.clone());
+        let (hosting, report) = watch::channel(None);
+        let (live, updates) = unbounded_channel();
+        // Each one ends when the other does.
+        tokio::join!(
+            CLIENT.stay_online(&token, live, report),
+            answer(network.clone(), hosting, updates, allowed, dismissed, news),
+        );
+        if let Some(network) = network {
+            network.close().await;
+        }
     });
-    receiver
+    (line, received)
+}
+
+/// Passes on what the server says, and lets the computers in that it announces.
+async fn answer(
+    network: Option<Network>,
+    hosting: watch::Sender<Option<Hosting>>,
+    mut updates: UnboundedReceiver<Live>,
+    mut allowed: watch::Receiver<bool>,
+    mut dismissed: UnboundedReceiver<()>,
+    news: UnboundedSender<News>,
+) {
+    let mut desk = desk();
+    let mut addresses = network.as_ref().map(Network::addresses);
+    let mut host: Option<Host> = None;
+    let mut guests: Option<watch::Receiver<Vec<Guest>>> = None;
+    loop {
+        let desk_here = desk.as_mut().and_then(|desk| desk.borrow_and_update().clone());
+        let wanted = network.clone().zip(desk_here).filter(|_| *allowed.borrow_and_update());
+        match (wanted, &host) {
+            (Some((network, desk)), None) => {
+                let new = Host::start(network, desk);
+                guests = Some(new.guests());
+                host = Some(new);
+            }
+            (None, Some(_)) => {
+                (host, guests) = (None, None);
+                let _ = news.send(News::Guests(Vec::new()));
+            }
+            _ => {}
+        }
+        let here = host.as_ref().map(|_| Hosting {
+            addresses: addresses
+                .as_mut()
+                .map_or(Vec::new(), |found| found.borrow_and_update().clone()),
+            visitors: guests.as_mut().map_or(Vec::new(), |guests| {
+                guests.borrow_and_update().iter().map(|guest| guest.device).collect()
+            }),
+        });
+        hosting.send_if_modified(|old| {
+            let is_news = *old != here;
+            *old = here;
+            is_news
+        });
+        tokio::select! {
+            update = updates.recv() => match update {
+                None => return,
+                Some(Live::Relay(pass)) => if let Some(network) = &network
+                    && let Err(error) = network.use_relay(&pass).await
+                {
+                    tracing::warn!("the relay can't be used: {error:#}");
+                },
+                Some(Live::Visitor(visitor)) => if let Some(host) = &host {
+                    host.expect(visitor);
+                },
+                Some(Live::Dismiss(device)) => if let Some(host) = &host {
+                    host.dismiss(device);
+                },
+                // The main window may be gone while others still show computers.
+                Some(update) => {
+                    let _ = news.send(News::Live(update));
+                }
+            },
+            () = changed(&mut guests) => {
+                let list = guests.as_ref().map_or(Vec::new(), |guests| guests.borrow().clone());
+                let _ = news.send(News::Guests(list));
+            }
+            () = changed(&mut addresses) => {}
+            () = changed(&mut desk) => {}
+            is_open = allowed.changed() => if is_open.is_err() {
+                return;
+            },
+            Some(()) = dismissed.recv() => if let Some(host) = &host {
+                host.dismiss_everyone();
+            },
+        }
+    }
+}
+
+async fn changed<T>(watched: &mut Option<watch::Receiver<T>>) {
+    if let Some(watched) = watched
+        && watched.changed().await.is_ok()
+    {
+        return;
+    }
+    std::future::pending().await
+}
+
+type FoundDesk = watch::Receiver<Option<Arc<dyn Desk>>>;
+
+/// This computer's screen and input, once it's known that they can be shared.
+#[cfg(windows)]
+fn desk() -> Option<FoundDesk> {
+    let (found, desk) = watch::channel(None);
+    tokio::task::spawn_blocking(move || match zestrel_media::Gpu::new() {
+        Ok(_) => {
+            let desk: Arc<dyn Desk> = Arc::new(zestrel_session::ThisComputer::default());
+            found.send_replace(Some(desk));
+        }
+        Err(error) => tracing::warn!("this computer can't be controlled: {error:#}"),
+    });
+    Some(desk)
+}
+
+#[cfg(not(windows))]
+fn desk() -> Option<FoundDesk> {
+    None
+}
+
+impl Line {
+    pub fn allow(&self, may_host: bool) {
+        self.may_host.send_replace(may_host);
+    }
+
+    /// Ends the sessions of others with this computer.
+    pub fn dismiss_everyone(&self) {
+        let _ = self.dismissals.send(());
+    }
+
+    /// Asks the server for the way to another computer, which also announces this one there.
+    pub async fn find(&self, device: Uuid) -> Result<Way> {
+        let (token, mut network) = (self.token.clone(), self.network.clone());
+        RUNTIME
+            .spawn(async move {
+                let opened = tokio::time::timeout(Duration::from_secs(10), network.wait_for(Option::is_some)).await;
+                let network = opened.ok().and_then(|found| found.ok()?.clone());
+                Ok(Way {
+                    network: network.ok_or(Error::Unreachable)?,
+                    route: CLIENT.start_session(&token, device).await?,
+                })
+            })
+            .await
+            .unwrap_or(Err(Error::Unreachable))
+    }
+
+    /// Tells everyone that this computer leaves.
+    pub fn close(&self) -> impl Future<Output = ()> + use<> {
+        let network = self.network.borrow().clone();
+        let closing = RUNTIME.spawn(async move {
+            if let Some(network) = network {
+                network.close().await;
+            }
+        });
+        async {
+            let _ = closing.await;
+        }
+    }
+}
+
+/// How to reach another computer. Good for one session, within a minute.
+pub struct Way {
+    network: Network,
+    route: Route,
+}
+
+impl Way {
+    pub fn visit<S: Show>(
+        self,
+        events: UnboundedSender<Event>,
+        open: impl FnOnce() -> anyhow::Result<S> + Send + 'static,
+    ) -> Visit {
+        let _runtime = RUNTIME.enter();
+        Visit::start(self.network, self.route, events, open)
+    }
 }

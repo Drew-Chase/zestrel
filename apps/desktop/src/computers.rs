@@ -3,15 +3,17 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui_kit::{
-    Context, Div, ElementId, InteractiveElement, IntoElement, ParentElement, Role, StatefulInteractiveElement, Styled,
-    TestSupportExt, Window, div, prelude::FluentBuilder, px, rgb, rgba, svg,
+    Context, Div, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, Role,
+    StatefulInteractiveElement, Styled, TestSupportExt, Window, div, prelude::FluentBuilder, px, rgb, rgba, svg,
 };
+use uuid::Uuid;
 use zestrel_protocol::{Device, SharedDevice};
 
 use crate::account::{Online, last_seen};
 use crate::controls::{
     card, card_title, field, heading, lead, main_button, note, page, picture, problem, small_button,
 };
+use crate::indicator::said_of;
 use crate::shell::{Page, Shell};
 use crate::{assets, theme};
 
@@ -36,7 +38,7 @@ impl Shell {
             ),
             Some(_) => (
                 "Your computers",
-                "See at a glance which ones are on. Connecting to them is the next part we're building.",
+                "See at a glance which ones are on, and connect to those that let you in.",
             ),
         };
         let is_out_of_date = online.is_some_and(|online| devices.is_some() && !online.is_connected);
@@ -48,7 +50,8 @@ impl Shell {
             .collect();
         let shared_cards: Vec<_> = online
             .into_iter()
-            .flat_map(|online| shared.iter().map(move |device| shared_computer(online, device)))
+            .flat_map(|online| shared.iter().map(move |device| (online, device)))
+            .map(|(online, device)| shared_computer(online, device, cx))
             .collect();
         let is_short = devices.is_none_or(|devices| devices.len() < 3) && shared.is_empty();
         page()
@@ -151,6 +154,26 @@ impl Shell {
             1 => Some("Shared with 1 friend".to_owned()),
             count => Some(format!("Shared with {count} friends")),
         };
+        let guest = self.guests().first().filter(|_| is_this).map(|guest| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(said_of(guest)),
+                )
+                .child(
+                    small_button("dismiss guests", "Disconnect")
+                        .on_click(cx.listener(|shell, _, _, _| shell.dismiss_guests()))
+                        .test_support(),
+                )
+        });
+        let may_connect = !is_this && is_reachable && device.accepts_sessions;
+        let connect = may_connect.then(|| connect_button(device.id, &device.name, cx));
         card()
             .flex_none()
             .w(px(CARD_WIDTH))
@@ -165,6 +188,8 @@ impl Shell {
             )
             .child(presence(online.is_connected, device.online, device.last_seen))
             .children(friends)
+            .children(guest)
+            .children(connect)
             .child(actions)
     }
 }
@@ -179,8 +204,9 @@ fn cards_of<T: IntoElement>(cards: Vec<T>) -> Div {
 }
 
 /// A friend's computer. Only its owner can rename or remove it.
-fn shared_computer(online: &Online, device: &SharedDevice) -> impl IntoElement + use<> {
+fn shared_computer(online: &Online, device: &SharedDevice, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
     let is_reachable = device.online && online.is_connected;
+    let may_connect = is_reachable && device.accepts_sessions;
     card()
         .flex_none()
         .w(px(CARD_WIDTH))
@@ -200,6 +226,16 @@ fn shared_computer(online: &Online, device: &SharedDevice) -> impl IntoElement +
                 ),
         )
         .child(presence(online.is_connected, device.online, device.last_seen))
+        .children(may_connect.then(|| connect_button(device.id, &device.name, cx)))
+}
+
+fn connect_button(device: Uuid, name: &str, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+    let id = ElementId::NamedInteger("connect".into(), device.as_u128() as u64);
+    let name = name.to_owned();
+    main_button(id, "Connect", false)
+        .aria_label(format!("Connect to {name}"))
+        .on_click(cx.listener(move |shell, _, _, cx| shell.connect(device, name.clone(), cx)))
+        .test_support()
 }
 
 fn tile(is_reachable: bool) -> Div {

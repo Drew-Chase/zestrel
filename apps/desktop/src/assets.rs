@@ -13,6 +13,10 @@ pub const FILES_ICON: &str = "files.svg";
 pub const FRIENDS_ICON: &str = "friends.svg";
 pub const SETTINGS_ICON: &str = "settings.svg";
 
+/// For the system's own menus and bars.
+#[cfg(windows)]
+pub const ICON: &[u8] = include_bytes!("../assets/icon.png");
+
 const FONTS: [&[u8]; 4] = [
     include_bytes!("../assets/fonts/Unbounded_700Bold.ttf"),
     include_bytes!("../assets/fonts/Unbounded_800ExtraBold.ttf"),

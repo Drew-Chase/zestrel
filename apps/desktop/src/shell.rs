@@ -1,11 +1,17 @@
+use std::collections::HashMap;
+
 use gpui_kit::component::window_border;
 use gpui_kit::{
-    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ObjectFit, ParentElement, Render, Role,
-    StatefulInteractiveElement, Styled, StyledImage, TestSupportExt, Window, div, img, prelude::FluentBuilder, px,
-    rgba, svg, transparent_black,
+    AnyElement, AnyWindowHandle, Context, FontWeight, InteractiveElement, IntoElement, ObjectFit, ParentElement,
+    Render, Role, StatefulInteractiveElement, Styled, StyledImage, TestSupportExt, Window, div, img,
+    prelude::FluentBuilder, px, rgba, svg, transparent_black,
 };
 
+use uuid::Uuid;
+
 use crate::account::Account;
+#[cfg(windows)]
+use crate::background;
 use crate::identity::Identity;
 use crate::settings::Settings;
 use crate::{assets, theme};
@@ -48,22 +54,81 @@ pub struct Shell {
     pub(crate) account: Account,
     /// Known once the keychain has answered.
     pub(crate) identity: Option<Identity>,
+    /// Windows that show other computers.
+    pub(crate) sessions: HashMap<Uuid, AnyWindowHandle>,
+    pub(crate) has_indicator: bool,
+    #[cfg(windows)]
+    pub(crate) presence: background::Presence,
     pub(crate) may_drag_window: bool,
     /// The frame this window opened with. A change applies to the next one.
     has_system_frame: bool,
 }
 
 impl Shell {
-    pub fn new(settings: Settings, window: &Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        settings: Settings,
+        #[cfg(windows)] claim: background::Claim,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Self::open_account(window, cx);
+        // Others should learn right away that this computer is gone.
+        cx.on_app_quit(|shell, _| {
+            let closing = shell.online().map(|online| online.line.close());
+            async {
+                if let Some(closing) = closing {
+                    closing.await;
+                }
+            }
+        })
+        .detach();
+        #[cfg(windows)]
+        let presence = Self::stay_present(claim, window, cx);
         Self {
             page: Page::Computers,
             has_system_frame: settings.system_window_frame,
             settings,
             account: Account::Opening,
             identity: None,
+            sessions: HashMap::new(),
+            has_indicator: false,
+            #[cfg(windows)]
+            presence,
             may_drag_window: false,
         }
+    }
+
+    /// Follows the icon beside the clock, and lets the window only hide while others may connect.
+    #[cfg(windows)]
+    fn stay_present(claim: background::Claim, window: &mut Window, cx: &mut Context<Self>) -> background::Presence {
+        let (presence, mut requests) = background::Presence::new(claim);
+        cx.spawn_in(window, async move |this, cx| {
+            while let Some(request) = requests.recv().await {
+                let followed = this.update_in(cx, |_, window, cx| match request {
+                    background::Request::Open => background::show(window),
+                    background::Request::Quit => cx.quit(),
+                });
+                if followed.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+        let this = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            let stays = this.read_with(cx, |shell, _| shell.stays_in_background());
+            let stays = stays.unwrap_or(false);
+            if stays {
+                background::hide(window);
+            }
+            !stays
+        });
+        presence
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn stays_in_background(&self) -> bool {
+        self.online().is_some() && self.settings.may_be_controlled
     }
 
     pub(crate) fn open(&mut self, page: Page, cx: &mut Context<Self>) {

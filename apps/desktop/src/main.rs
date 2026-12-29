@@ -2,17 +2,22 @@
 
 mod account;
 mod assets;
+mod background;
 mod computers;
 mod controls;
 mod friends;
 mod identity;
+mod indicator;
+mod keyboard;
 mod online;
 mod pages;
 mod security;
+mod session;
 mod settings;
 mod shell;
 mod sign_in;
 mod theme;
+mod video;
 mod window_frame;
 
 use gpui_kit::{
@@ -37,24 +42,58 @@ fn main() {
         )
         .with_writer(std::io::stderr)
         .init();
+    #[cfg(windows)]
+    let Some(claim) = background::claim() else {
+        return;
+    };
     gpui_kit::application().with_assets(assets::AppAssets).run(|cx| {
         gpui_kit::init(cx);
         assets::load_fonts(cx);
         theme::apply(cx);
         cx.set_app_identity(APP_ID, NAME);
-        open_window(cx);
+        open_window(
+            #[cfg(windows)]
+            claim,
+            cx,
+        );
     });
 }
 
-fn open_window(cx: &mut App) {
+fn open_window(#[cfg(windows)] claim: background::Claim, cx: &mut App) {
     let settings = Settings::load();
     let system_frame = settings.system_window_frame;
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, START_SIZE, cx))),
-        window_min_size: Some(MIN_SIZE),
+        #[cfg(windows)]
+        show: !background::was_started_quietly(),
+        ..window_options(NAME, START_SIZE, MIN_SIZE, system_frame, cx)
+    };
+    gpui_kit::open_window(options, cx, |window, cx| {
+        cx.new(|cx| {
+            Shell::new(
+                settings,
+                #[cfg(windows)]
+                claim,
+                window,
+                cx,
+            )
+        })
+    })
+    .detach_and_log_err(cx);
+}
+
+fn window_options(
+    title: &str,
+    start: Size<Pixels>,
+    smallest: Size<Pixels>,
+    system_frame: bool,
+    cx: &App,
+) -> WindowOptions {
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, start, cx))),
+        window_min_size: Some(smallest),
         app_id: Some(APP_ID.to_owned()),
         titlebar: Some(TitlebarOptions {
-            title: Some(NAME.into()),
+            title: Some(title.to_owned().into()),
             appears_transparent: !system_frame,
             traffic_light_position: (!system_frame).then(|| point(px(16.), px(15.))),
         }),
@@ -64,7 +103,5 @@ fn open_window(cx: &mut App) {
         }),
         app_owns_titlebar_drag: !system_frame,
         ..WindowOptions::default()
-    };
-    gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Shell::new(settings, window, cx)))
-        .detach_and_log_err(cx);
+    }
 }
