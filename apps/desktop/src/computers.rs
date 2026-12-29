@@ -3,10 +3,10 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui_kit::{
-    Context, ElementId, InteractiveElement, IntoElement, ParentElement, Role, StatefulInteractiveElement, Styled,
+    Context, Div, ElementId, InteractiveElement, IntoElement, ParentElement, Role, StatefulInteractiveElement, Styled,
     TestSupportExt, Window, div, prelude::FluentBuilder, px, rgb, rgba, svg,
 };
-use zestrel_protocol::Device;
+use zestrel_protocol::{Device, SharedDevice};
 
 use crate::account::{Online, last_seen};
 use crate::controls::{
@@ -25,10 +25,12 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let online = self.online();
-        let devices = online.and_then(|online| online.devices.as_deref());
+        let overview = online.and_then(|online| online.overview.as_ref());
+        let devices = overview.map(|overview| overview.devices.as_slice());
+        let shared = overview.map_or(&[][..], |overview| &overview.shared);
         let (title, text) = match devices {
             None => ("Your computers", "Looking for them…"),
-            Some([]) | Some([_]) => (
+            Some([] | [_]) if shared.is_empty() => (
                 "One down, more to come",
                 "Install Zestrel on another computer and sign in with the same account. It shows up here right away.",
             ),
@@ -44,6 +46,11 @@ impl Shell {
             .flat_map(|(online, devices)| devices.iter().map(move |device| (online, device)))
             .map(|(online, device)| self.computer(online, device, window, cx).into_any_element())
             .collect();
+        let shared_cards: Vec<_> = online
+            .into_iter()
+            .flat_map(|online| shared.iter().map(move |device| shared_computer(online, device)))
+            .collect();
+        let is_short = devices.is_none_or(|devices| devices.len() < 3) && shared.is_empty();
         page()
             .justify_between()
             .child(
@@ -63,12 +70,12 @@ impl Shell {
             .child(
                 div()
                     .flex()
-                    .flex_wrap()
+                    .flex_col()
                     .gap(px(16.))
-                    .max_w(px(2. * CARD_WIDTH + 16.))
-                    .children(cards)
-                    .when(devices.is_none_or(|devices| devices.len() < 3), |cards| {
-                        cards.child(files_card(cx))
+                    .child(cards_of(cards).when(is_short, |cards| cards.child(files_card(cx))))
+                    .when(!shared_cards.is_empty(), |list| {
+                        list.child(card_title("Shared with you").mt(px(12.)))
+                            .child(cards_of(shared_cards))
                     }),
             )
     }
@@ -82,42 +89,10 @@ impl Shell {
     ) -> impl IntoElement + use<> {
         let is_this = device.id == online.session.device;
         let is_reachable = device.online && online.is_connected;
-        let presence = match (online.is_connected, device.online) {
-            (true, true) => "Online".to_owned(),
-            (false, true) => "Was online".to_owned(),
-            (_, false) => last_seen(now() - device.last_seen),
-        };
-        let tile = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(52.))
-            .rounded(px(18.))
-            .map(|tile| match is_reachable {
-                true => tile.bg(theme::sunrise()),
-                false => tile.bg(rgba(0xffffff1f)),
-            })
-            .child(
-                svg()
-                    .path(assets::COMPUTER_ICON)
-                    .size(px(26.))
-                    .text_color(if is_reachable { theme::night() } else { theme::haze() }),
-            );
         let system = match is_this {
             true => format!("{}, this computer", device.system),
             false => device.system.to_string(),
         };
-        let presence = div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .text_color(theme::haze())
-            .child(div().size(px(9.)).rounded_full().bg(match is_reachable {
-                true => rgb(0x5cf2a5),
-                false => rgb(0x77759a),
-            }))
-            .child(presence);
         let renaming = online.renaming.as_ref().filter(|renaming| renaming.device == device.id);
         let id = |action: &'static str| ElementId::NamedInteger(action.into(), device.id.as_u128() as u64);
         let cancel = |cx: &mut Context<Self>| {
@@ -171,6 +146,11 @@ impl Shell {
                     )
                 })
         };
+        let friends = match device.shared_with.len() {
+            0 => None,
+            1 => Some("Shared with 1 friend".to_owned()),
+            count => Some(format!("Shared with {count} friends")),
+        };
         card()
             .flex_none()
             .w(px(CARD_WIDTH))
@@ -180,12 +160,84 @@ impl Shell {
                     .flex()
                     .items_center()
                     .gap(px(14.))
-                    .child(tile)
+                    .child(tile(is_reachable))
                     .child(div().flex_1().min_w_0().child(name)),
             )
-            .child(presence)
+            .child(presence(online.is_connected, device.online, device.last_seen))
+            .children(friends)
             .child(actions)
     }
+}
+
+fn cards_of<T: IntoElement>(cards: Vec<T>) -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .gap(px(16.))
+        .max_w(px(2. * CARD_WIDTH + 16.))
+        .children(cards)
+}
+
+/// A friend's computer. Only its owner can rename or remove it.
+fn shared_computer(online: &Online, device: &SharedDevice) -> impl IntoElement + use<> {
+    let is_reachable = device.online && online.is_connected;
+    card()
+        .flex_none()
+        .w(px(CARD_WIDTH))
+        .gap(px(16.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(14.))
+                .child(tile(is_reachable))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(card_title(device.name.clone()))
+                        .child(note(device.owner.clone()).truncate()),
+                ),
+        )
+        .child(presence(online.is_connected, device.online, device.last_seen))
+}
+
+fn tile(is_reachable: bool) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(52.))
+        .rounded(px(18.))
+        .map(|tile| match is_reachable {
+            true => tile.bg(theme::sunrise()),
+            false => tile.bg(rgba(0xffffff1f)),
+        })
+        .child(
+            svg()
+                .path(assets::COMPUTER_ICON)
+                .size(px(26.))
+                .text_color(if is_reachable { theme::night() } else { theme::haze() }),
+        )
+}
+
+fn presence(is_connected: bool, is_online: bool, last_seen_at: i64) -> Div {
+    let text = match (is_connected, is_online) {
+        (true, true) => "Online".to_owned(),
+        (false, true) => "Was online".to_owned(),
+        (_, false) => last_seen(now() - last_seen_at),
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .text_color(theme::haze())
+        .child(div().size(px(9.)).rounded_full().bg(match is_connected && is_online {
+            true => rgb(0x5cf2a5),
+            false => rgb(0x77759a),
+        }))
+        .child(text)
 }
 
 fn files_card(cx: &mut Context<Shell>) -> impl IntoElement + use<> {

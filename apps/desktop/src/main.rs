@@ -4,6 +4,7 @@ mod account;
 mod assets;
 mod computers;
 mod controls;
+mod friends;
 mod identity;
 mod online;
 mod pages;

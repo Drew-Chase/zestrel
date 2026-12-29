@@ -10,6 +10,7 @@ pub const EXCHANGE: &str = "exchange.webp";
 
 pub const COMPUTER_ICON: &str = "computer.svg";
 pub const FILES_ICON: &str = "files.svg";
+pub const FRIENDS_ICON: &str = "friends.svg";
 pub const SETTINGS_ICON: &str = "settings.svg";
 
 const FONTS: [&[u8]; 4] = [
@@ -31,6 +32,7 @@ impl AssetSource for AppAssets {
             EXCHANGE => include_bytes!("../assets/exchange.webp"),
             COMPUTER_ICON => include_bytes!("../assets/icons/computer.svg"),
             FILES_ICON => include_bytes!("../assets/icons/files.svg"),
+            FRIENDS_ICON => include_bytes!("../assets/icons/friends.svg"),
             SETTINGS_ICON => include_bytes!("../assets/icons/settings.svg"),
             _ => return Assets.load(path),
         };

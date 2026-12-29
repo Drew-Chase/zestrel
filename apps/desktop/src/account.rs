@@ -1,4 +1,4 @@
-//! Who is signed in, and the live list of their computers.
+//! Who is signed in, and the live overview of their computers and friends.
 
 use std::time::Duration;
 
@@ -6,7 +6,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{AppContext, Context, Entity, SharedString, Subscription, Task, Window};
 use uuid::Uuid;
 use zestrel_client::{Error, Live, Result};
-use zestrel_protocol::{Device, Session};
+use zestrel_protocol::{Device, Overview, Session};
 
 use crate::identity::Identity;
 use crate::online::{request, stay_online};
@@ -26,15 +26,18 @@ pub enum Account {
 pub struct Online {
     pub session: Session,
     /// Unknown until the first connection.
-    pub devices: Option<Vec<Device>>,
+    pub overview: Option<Overview>,
     pub is_connected: bool,
     pub renaming: Option<Renaming>,
-    /// The computer whose removal needs a second click.
+    /// The address of the friend to invite.
+    pub invited: Entity<InputState>,
+    /// The computer or friend whose removal needs a second click.
     pub removing: Option<Uuid>,
     pub problem: Option<SharedString>,
     pub is_leaving: bool,
     _updates: Task<()>,
     _clock: Task<()>,
+    _enter: Subscription,
 }
 
 pub struct Renaming {
@@ -92,9 +95,16 @@ impl Shell {
                 }
             }
         });
+        let invited = cx.new(|cx| InputState::new(window, cx).placeholder("friend@example.com"));
+        let _enter = cx.subscribe_in(&invited, window, |shell, _, event, window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                shell.invite(window, cx);
+            }
+        });
         self.account = Account::SignedIn(Box::new(Online {
             session,
-            devices: None,
+            overview: None,
+            invited,
             is_connected: false,
             renaming: None,
             removing: None,
@@ -102,6 +112,7 @@ impl Shell {
             is_leaving: false,
             _updates,
             _clock,
+            _enter,
         }));
         cx.notify();
     }
@@ -111,12 +122,15 @@ impl Shell {
             return;
         };
         match update {
-            Live::Devices(mut devices) => {
-                sort(&mut devices, online.session.device);
-                let is_listed = |id: Uuid| devices.iter().any(|device| device.id == id);
+            Live::Overview(mut overview) => {
+                sort(&mut overview.devices, online.session.device);
+                let is_listed = |id: Uuid| {
+                    overview.devices.iter().any(|device| device.id == id)
+                        || overview.friends.iter().any(|friend| friend.id == id)
+                };
                 online.renaming.take_if(|renaming| !is_listed(renaming.device));
                 online.removing.take_if(|id| !is_listed(*id));
-                online.devices = Some(devices);
+                online.overview = Some(overview);
                 online.is_connected = true;
             }
             Live::Disconnected => online.is_connected = false,
@@ -218,11 +232,11 @@ impl Shell {
         self.change(work, window, cx);
     }
 
-    pub(crate) fn ask_to_remove(&mut self, device: Uuid, cx: &mut Context<Self>) {
+    pub(crate) fn ask_to_remove(&mut self, id: Uuid, cx: &mut Context<Self>) {
         if let Some(online) = self.online_mut() {
             online.problem = None;
             online.renaming = None;
-            online.removing = Some(device);
+            online.removing = Some(id);
         }
         cx.notify();
     }
@@ -237,6 +251,70 @@ impl Shell {
         self.change(work, window, cx);
     }
 
+    pub(crate) fn invite(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(online) = self.online() else {
+            return;
+        };
+        let field = online.invited.clone();
+        let token = online.session.token.clone();
+        let email = field.read(cx).value().trim().to_owned();
+        let invite = request(move |client| async move { client.invite(&token, &email).await });
+        let work = cx.spawn_in(window, async move |_, cx| {
+            let result = invite.await;
+            if result.is_ok() {
+                field
+                    .update_in(cx, |field, window, cx| field.set_value("", window, cx))
+                    .ok();
+            }
+            result
+        });
+        self.change(work, window, cx);
+    }
+
+    pub(crate) fn accept(&mut self, invitation: Uuid, window: &Window, cx: &mut Context<Self>) {
+        let Some(token) = self.token() else { return };
+        let work = request(move |client| async move { client.accept(&token, invitation).await });
+        self.change(work, window, cx);
+    }
+
+    /// Declines a received invitation, or takes back a sent one.
+    pub(crate) fn dismiss(&mut self, invitation: Uuid, window: &Window, cx: &mut Context<Self>) {
+        let Some(token) = self.token() else { return };
+        let work = request(move |client| async move { client.dismiss(&token, invitation).await });
+        self.change(work, window, cx);
+    }
+
+    pub(crate) fn unfriend(&mut self, friend: Uuid, window: &Window, cx: &mut Context<Self>) {
+        let Some(token) = self.token() else { return };
+        self.keep_as_is(cx);
+        let work = request(move |client| async move { client.unfriend(&token, friend).await });
+        self.change(work, window, cx);
+    }
+
+    pub(crate) fn share(
+        &mut self,
+        device: Uuid,
+        friend: Uuid,
+        is_shared: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(token) = self.token() else { return };
+        let work = request(move |client| async move { client.share(&token, device, friend, is_shared).await });
+        self.change(work, window, cx);
+    }
+
+    /// A message belongs to the page it appeared on.
+    pub(crate) fn forget_problem(&mut self) {
+        if let Some(online) = self.online_mut() {
+            online.problem = None;
+        }
+    }
+
+    fn token(&self) -> Option<String> {
+        Some(self.online()?.session.token.clone())
+    }
+
     pub(crate) fn keep_as_is(&mut self, cx: &mut Context<Self>) {
         if let Some(online) = self.online_mut() {
             online.renaming = None;
@@ -245,7 +323,7 @@ impl Shell {
         cx.notify();
     }
 
-    /// The new list arrives through the live connection, so only problems need handling here.
+    /// The new overview arrives through the live connection, so only problems need handling here.
     fn change(&mut self, work: impl Future<Output = Result<()>> + 'static, window: &Window, cx: &mut Context<Self>) {
         if let Some(online) = self.online_mut() {
             online.problem = None;
@@ -304,6 +382,7 @@ mod tests {
             id: Uuid::from_u128(id),
             name: name.to_owned(),
             system: System::Linux,
+            shared_with: Vec::new(),
             key: String::new(),
             online,
             address: None,

@@ -16,6 +16,7 @@ const ROOMY: f32 = 1100.;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Computers,
+    Friends,
     Files,
     Settings,
 }
@@ -24,6 +25,7 @@ impl Page {
     fn label(self) -> &'static str {
         match self {
             Self::Computers => "Computers",
+            Self::Friends => "Friends",
             Self::Files => "Files",
             Self::Settings => "Settings",
         }
@@ -32,6 +34,7 @@ impl Page {
     fn icon(self) -> &'static str {
         match self {
             Self::Computers => assets::COMPUTER_ICON,
+            Self::Friends => assets::FRIENDS_ICON,
             Self::Files => assets::FILES_ICON,
             Self::Settings => assets::SETTINGS_ICON,
         }
@@ -65,15 +68,26 @@ impl Shell {
 
     pub(crate) fn open(&mut self, page: Page, cx: &mut Context<Self>) {
         self.page = page;
+        self.forget_problem();
         cx.notify();
     }
 
     fn page_button(&self, page: Page, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let is_open = self.page == page;
+        let has_news = page == Page::Friends
+            && self
+                .online()
+                .and_then(|online| online.overview.as_ref())
+                .is_some_and(|overview| !overview.received.is_empty());
+        let label = match has_news {
+            true => "Friends, new invitation",
+            false => page.label(),
+        };
         div()
             .id(page.label())
             .role(Role::Tab)
-            .aria_label(page.label())
+            .aria_label(label)
+            .relative()
             .aria_selected(is_open)
             .tab_index(0)
             .flex()
@@ -100,6 +114,17 @@ impl Shell {
                 theme::chalk()
             }))
             .child(page.label())
+            .when(has_news && !is_open, |button| {
+                button.child(
+                    div()
+                        .absolute()
+                        .top(px(8.))
+                        .right(px(16.))
+                        .size(px(11.))
+                        .rounded_full()
+                        .bg(theme::ember()),
+                )
+            })
             .test_support()
     }
 
@@ -117,6 +142,7 @@ impl Shell {
             .border_color(theme::outline())
             .bg(theme::card())
             .child(self.page_button(Page::Computers, cx))
+            .child(self.page_button(Page::Friends, cx))
             .child(self.page_button(Page::Files, cx))
             .child(div().flex_1())
             .child(self.page_button(Page::Settings, cx))
@@ -125,6 +151,7 @@ impl Shell {
     fn open_page(&mut self, is_roomy: bool, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         match self.page {
             Page::Computers => self.computers(is_roomy, window, cx).into_any_element(),
+            Page::Friends => self.friends(is_roomy, window, cx).into_any_element(),
             Page::Files => self.files(is_roomy).into_any_element(),
             Page::Settings => self.settings_page(is_roomy, cx).into_any_element(),
         }
@@ -140,7 +167,7 @@ impl Render for Shell {
         let wing_left = (width - 0.88 * wing).max(if is_roomy { 690. } else { 500. });
         let picture = match self.page {
             Page::Files => None,
-            Page::Computers | Page::Settings => Some(
+            Page::Computers | Page::Friends | Page::Settings => Some(
                 img(assets::WING)
                     .absolute()
                     .top(px(if self.page == Page::Settings { 90. } else { -20. }))
