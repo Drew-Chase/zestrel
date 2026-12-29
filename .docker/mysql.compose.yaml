@@ -1,0 +1,19 @@
+# The name keeps this apart from other projects whose compose files also live in a .docker folder.
+name: zestrel
+
+services:
+  db:
+    image: mysql:8.0
+    ports:
+      - "13106:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: zestrel
+    tmpfs:
+      - /var/lib/mysql
+    command: --innodb-use-native-aio=0
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-proot"]
+      interval: 2s
+      timeout: 5s
+      retries: 10

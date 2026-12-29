@@ -1,0 +1,26 @@
+[package]
+name = "zestrel_server"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lib]
+name = "zestrel_server_lib"
+
+[dependencies]
+zestrel_protocol.workspace = true
+actix-web = { version = "4.25", default-features = false, features = ["macros", "http2", "unicode"] }
+serde_json.workspace = true
+thiserror = "2"
+tracing.workspace = true
+tracing-subscriber.workspace = true
+color-eyre = { version = "0.6.5", features = ["tracing-error", "track-caller"] }
+chrono = { version = "0.4.45", features = ["serde"] }
+tar = "0.4.43"
+xz2 = "0.1.7"
+sqlx = { version = "0.9", default-features = false, features = ["mysql", "mysql-rsa", "runtime-tokio", "chrono", "uuid", "migrate", "macros"] }
+dotenvy = "0.15"
+
+[build-dependencies]
+chrono = "0.4.45"
