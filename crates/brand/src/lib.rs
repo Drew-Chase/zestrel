@@ -15,3 +15,6 @@ pub const API_URL: &str = if cfg!(debug_assertions) {
 } else {
     "https://api.zestrel.app"
 };
+
+/// Shown next to the name.
+pub const MAKER: &str = "A Drew Chase App";

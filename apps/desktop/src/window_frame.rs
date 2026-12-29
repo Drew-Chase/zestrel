@@ -6,7 +6,7 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement, Styled, Window, WindowControlArea, div, prelude::FluentBuilder, px, rgba,
     svg,
 };
-use zestrel_brand::NAME;
+use zestrel_brand::{MAKER, NAME};
 
 use crate::shell::Shell;
 use crate::theme;
@@ -25,7 +25,15 @@ impl Shell {
             .font_weight(gpui_kit::FontWeight::BOLD)
             .text_size(px(13.))
             .child(NAME);
-        let handle = div().flex().flex_1().h_full().items_center().child(name);
+        let maker = div().text_size(px(12.)).text_color(theme::haze()).child(MAKER);
+        let handle = div()
+            .flex()
+            .flex_1()
+            .h_full()
+            .items_center()
+            .gap(px(10.))
+            .child(name)
+            .child(maker);
         div()
             .flex()
             .flex_none()
