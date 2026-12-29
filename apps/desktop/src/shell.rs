@@ -5,6 +5,8 @@ use gpui_kit::{
     rgba, svg, transparent_black,
 };
 
+use crate::account::Account;
+use crate::identity::Identity;
 use crate::settings::Settings;
 use crate::{assets, theme};
 
@@ -40,17 +42,23 @@ impl Page {
 pub struct Shell {
     pub(crate) page: Page,
     pub(crate) settings: Settings,
+    pub(crate) account: Account,
+    /// Known once the keychain has answered.
+    pub(crate) identity: Option<Identity>,
     pub(crate) may_drag_window: bool,
     /// The frame this window opened with. A change applies to the next one.
     has_system_frame: bool,
 }
 
 impl Shell {
-    pub fn new(settings: Settings) -> Self {
+    pub fn new(settings: Settings, window: &Window, cx: &mut Context<Self>) -> Self {
+        Self::open_account(window, cx);
         Self {
             page: Page::Computers,
             has_system_frame: settings.system_window_frame,
             settings,
+            account: Account::Opening,
+            identity: None,
             may_drag_window: false,
         }
     }
@@ -114,9 +122,9 @@ impl Shell {
             .child(self.page_button(Page::Settings, cx))
     }
 
-    fn open_page(&mut self, is_roomy: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn open_page(&mut self, is_roomy: bool, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         match self.page {
-            Page::Computers => self.computers(is_roomy, cx).into_any_element(),
+            Page::Computers => self.computers(is_roomy, window, cx).into_any_element(),
             Page::Files => self.files(is_roomy).into_any_element(),
             Page::Settings => self.settings_page(is_roomy, cx).into_any_element(),
         }
@@ -141,24 +149,43 @@ impl Render for Shell {
             ),
         };
         let title_bar = (!self.has_system_frame).then(|| self.title_bar(window, cx).into_any_element());
-        let content = div()
-            .flex()
-            .flex_1()
-            .min_h_0()
-            .gap(px(28.))
-            .p(px(14.))
-            .when(!self.has_system_frame, |content| content.pt(px(4.)))
-            .child(self.page_bar(cx))
-            .child(
+        let form = match &self.account {
+            Account::SignedOut { form, .. } => Some(form.clone()),
+            _ => None,
+        };
+        // Centers the form when the window is tall, and lets it scroll when it isn't.
+        let sign_in = form.map(|form| {
+            div().id("sign in").flex_1().min_h_0().overflow_y_scroll().child(
                 div()
-                    .id(self.page.label())
-                    .role(Role::TabPanel)
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .overflow_y_scroll()
-                    .child(self.open_page(is_roomy, cx)),
-            );
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .min_h_full()
+                    .pl(px(if is_roomy { 90. } else { 30. }))
+                    .py(px(20.))
+                    .child(form),
+            )
+        });
+        let content = self.online().is_some().then(|| {
+            div()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .gap(px(28.))
+                .p(px(14.))
+                .when(!self.has_system_frame, |content| content.pt(px(4.)))
+                .child(self.page_bar(cx))
+                .child(
+                    div()
+                        .id(self.page.label())
+                        .role(Role::TabPanel)
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .overflow_y_scroll()
+                        .child(self.open_page(is_roomy, window, cx)),
+                )
+        });
         let app = div()
             .relative()
             .flex()
@@ -179,7 +206,8 @@ impl Render for Shell {
             )
             .children(picture)
             .children(title_bar)
-            .child(content);
+            .children(sign_in)
+            .children(content);
         match cfg!(target_os = "linux") && !self.has_system_frame {
             true => window_border().child(app).into_any_element(),
             false => app.into_any_element(),

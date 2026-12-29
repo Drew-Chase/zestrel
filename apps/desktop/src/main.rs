@@ -1,9 +1,15 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod account;
 mod assets;
+mod computers;
+mod controls;
+mod identity;
+mod online;
 mod pages;
 mod settings;
 mod shell;
+mod sign_in;
 mod theme;
 mod window_frame;
 
@@ -32,6 +38,7 @@ fn main() {
     gpui_kit::application().with_assets(assets::AppAssets).run(|cx| {
         gpui_kit::init(cx);
         assets::load_fonts(cx);
+        theme::apply(cx);
         cx.set_app_identity(APP_ID, NAME);
         open_window(cx);
     });
@@ -56,5 +63,6 @@ fn open_window(cx: &mut App) {
         app_owns_titlebar_drag: !system_frame,
         ..WindowOptions::default()
     };
-    gpui_kit::open_window(options, cx, |_, cx| cx.new(|_| Shell::new(settings))).detach_and_log_err(cx);
+    gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Shell::new(settings, window, cx)))
+        .detach_and_log_err(cx);
 }

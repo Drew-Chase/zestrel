@@ -8,3 +8,10 @@ pub const APP_ID: &str = if cfg!(debug_assertions) {
 } else {
     "app.zestrel.desktop"
 };
+
+/// Where the API answers.
+pub const API_URL: &str = if cfg!(debug_assertions) {
+    "http://127.0.0.1:8090"
+} else {
+    "https://api.zestrel.app"
+};

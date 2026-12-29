@@ -11,14 +11,19 @@ driver = ["gpui-kit/driver"]
 
 [dependencies]
 zestrel_brand.workspace = true
+zestrel_client.workspace = true
+zestrel_protocol.workspace = true
 anyhow = "1"
 directories = "6"
 gethostname = "1"
 gpui-kit.workspace = true
+keyring = "4"
 serde.workspace = true
 serde_json.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "time"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 tempfile = "3"

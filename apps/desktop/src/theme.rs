@@ -1,6 +1,7 @@
 //! The look described in docs/design.md.
 
-use gpui_kit::{Background, Rgba, linear_color_stop, linear_gradient, rgb, rgba};
+use gpui_kit::component::{Theme, ThemeMode};
+use gpui_kit::{App, Background, Rgba, linear_color_stop, linear_gradient, rgb, rgba};
 
 /// For headings. Everything else uses [`TEXT`].
 pub const DISPLAY: &str = "Unbounded";
@@ -43,4 +44,20 @@ pub fn sunrise() -> Background {
         linear_color_stop(ember(), 0.),
         linear_color_stop(rgb(0xfe3f80), 1.),
     )
+}
+
+/// Gives GPUI Kit's own controls, such as text fields, our colors.
+pub fn apply(cx: &mut App) {
+    Theme::change(ThemeMode::Dark, None, cx);
+    Theme::update(cx, |kit| {
+        kit.colors.background = night().into();
+        kit.colors.foreground = chalk().into();
+        kit.colors.muted_foreground = rgb(0x8f8dae).into();
+        kit.colors.caret = ember().into();
+        kit.colors.selection = rgba(0x4a5cff99).into();
+        kit.colors.popover = night().into();
+        kit.colors.popover_foreground = chalk().into();
+        kit.font_family = TEXT.into();
+        kit.focus_ring = false;
+    });
 }
