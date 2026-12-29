@@ -72,3 +72,18 @@ window it opens and the encoder share one card, which two computers wouldn't:
   measurable at times.
 - "Ultra low latency" is 1.4 ms slower than "low latency" on this card.
 - AMD, Intel and Linux are untested. So are cards that decode into separate pictures.
+
+# A whole session, December 2026
+
+Two copies of the app on the same PC, a development build, sharing a 2560x1600 HDR screen at 60 fps. A window changes its
+color, and the time runs until that color can be read from the video on the screen. That includes Windows' own delay for
+showing both windows, which the numbers above don't:
+
+| Way to the screen | p50 | p95 |
+|---|---|---|
+| Child window, used on Windows | 19 to 30 ms | 27 to 37 ms |
+| Through memory, used on Linux | 40 to 57 ms | 53 to 69 ms |
+
+A key pressed in the session window arrived on the other side after about 1 ms.
+
+Not measured: two real computers, a real network, the relay, a release build.

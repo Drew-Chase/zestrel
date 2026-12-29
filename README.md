@@ -1,4 +1,3 @@
-| Sign-in codes by email or authenticator app, for places you haven't used in 90 days | Done |
 # Zestrel
 
 Low-latency remote desktop for Windows, macOS and Linux, made for gaming and remote work.
@@ -6,8 +5,8 @@ Low-latency remote desktop for Windows, macOS and Linux, made for gaming and rem
 Every computer runs the same app, which can both host and connect. Sign in, and every computer on your account is there.
 Connections go straight from one computer to the other and are encrypted end to end, with no ports to open.
 
-> **Zestrel is in early development and can't be used yet.** Accounts, the list of
-> your computers and sharing with friends work. Connecting to a computer and copying files don't yet.
+> **Zestrel is in early development and has no installer yet.** Accounts, friends, and connecting to a Windows computer
+> work when you build it yourself. Copying files, sound and controllers don't yet.
 
 ## Planned
 
@@ -15,15 +14,23 @@ Connections go straight from one computer to the other and are encrypted end to 
 |---|---|
 | Workspace, API skeleton, latency test | Done |
 | Accounts, a live list of your computers, and the interface design | Done |
-| Friends: choose which of your computers each may use | Done, except connecting |
-| Windows hosting, including the login screen and admin prompts | Next |
+| Friends: choose which of your computers each may use | Done |
+| Sign-in codes by email or authenticator app, for places you haven't used in 90 days | Done |
+| Connecting to Windows computers: live screen, mouse, keyboard, several monitors | Done |
+| The login screen and admin prompts of Windows | Next |
 | Gaming: sound, controllers, raw mouse input, high refresh rates | Planned |
 | Copying files in both directions | Planned |
 | Linux hosting | Planned |
 | Installers and automatic updates | Planned |
 | macOS hosting | Planned |
 
-Connecting *from* Windows, macOS and Linux is planned from the start.
+Connecting *from* macOS and Linux is built in, but not tried on real computers yet.
+
+## Letting others in
+
+A Windows computer that's signed in can be reached by the other computers of the account, and by friends it's shared
+with. Zestrel then starts with Windows and stays beside the clock when its window closes. While someone is connected, a
+small window says who, and ends it with one click. Both can be turned off in the settings.
 
 ## Latency
 
@@ -39,12 +46,15 @@ That is one PC talking to itself with an NVIDIA GPU, so a real network and the m
 | Server | `apps/server` | A JSON API for accounts, computers and friends, with [Actix](https://actix.rs) and MySQL |
 | Relay | `apps/relay` | Passes encrypted traffic along when two computers can't connect directly |
 | Website | `website` | [zestrel.app](https://zestrel.app) |
+| Session | `crates/session` | Watching and controlling a computer, from both sides |
+| Network | `crates/net` | Connections between computers, and video that adapts to them |
+| Media | `crates/media` | Captures, encodes, decodes and shows the screen |
 | Client | `crates/client` | How the app talks to the server |
 | Protocol | `crates/protocol` | Messages the two share |
 | Brand | `crates/brand` | Product name and app ID |
 | Hosting | `crates/hosting` | Restarts the server and the relay after an upload |
 
-The server only introduces computers to each other. [iroh](https://www.iroh.computer) will connect them directly, falling
+The server only introduces computers to each other. [iroh](https://www.iroh.computer) connects them directly, falling
 back to a self-hosted relay when a network blocks that.
 
 ## Building

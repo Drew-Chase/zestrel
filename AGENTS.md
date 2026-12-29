@@ -22,7 +22,9 @@ an account and introduces them to each other. See [README.md](README.md).
 | `zestrel_hosting` | `crates/hosting` | Restarts the server and the relay after an upload | The owner's server |
 | website | `website` | Static page for zestrel.app, Vite and Tailwind | The owner's web host |
 | `zestrel_client` | `crates/client` | How the app talks to the API, also used by the API's tests | Everywhere |
-| `zestrel_media` | `crates/media` | Captures, encodes, decodes and shows the screen | Windows, Linux |
+| `zestrel_media` | `crates/media` | Captures, encodes, decodes and shows the screen | Capture: Windows. Encode and show: Windows, Linux. Decode: everywhere |
+| `zestrel_net` | `crates/net` | Connections between computers (iroh), video packets, bitrate | Everywhere |
+| `zestrel_session` | `crates/session` | A session from both sides: `Host` and `Visit` | Everywhere, hosting on Windows |
 | `zestrel_protocol` | `crates/protocol` | Messages shared by the API and the apps | Everywhere |
 | `zestrel_brand` | `crates/brand` | Product name and app ID | Everywhere |
 | `latency` | `spikes/latency` | Throwaway latency test, its own workspace | Windows |
@@ -35,7 +37,7 @@ Key facts:
 - **Language:** Rust, edition 2024, one workspace. The toolchain is pinned in `rust-toolchain.toml`.
 - **Key dependencies:** `gpui-kit` (UI), `actix-web`, `sqlx` (MySQL), `tokio`.
 - **Target platform(s):** Windows and Linux hosts first, macOS hosts last. The viewer runs on all three.
-- **Data / formats / protocols:** JSON over HTTP between app and API. Peer-to-peer messages don't exist yet.
+- **Data / formats / protocols:** JSON over HTTP between app and API. Peer-to-peer messages are in `crates/net`.
 - **Accounts:** a row in `devices` is a signed-in computer, and deleting it signs it out. Each holds a random token (only
   its hash is stored) and proves its ed25519 key at sign-in. Presence lives in the API's memory, so there can be only one
   API process.
@@ -45,13 +47,21 @@ Key facts:
   counts as unknown.
 - **Friends:** a friendship gives access to nothing. Each computer is shared with each friend one by one, in `shares`.
   Whoever builds connections must check ownership or `shares` for every session.
+- **Sessions:** `POST /devices/{id}/sessions` checks access, announces the visitor's key to the host over its WebSocket,
+  and answers the route. The host lets in only announced keys, once, within 60 s (`crates/session/src/guests.rs`), and one
+  visitor at a time. `dismiss` ends a session when access is taken away. If the API is down, sessions go on.
+- **Being reachable:** on Windows the app starts with `--background` from the user's `Run` key (release builds only), runs
+  once, and hides instead of closing (`apps/desktop/src/background.rs`). `indicator.rs` must always show who is
+  connected: if it can't open, the session ends.
+- **Two apps on one PC:** `ZESTREL_PROFILE=name` gives a development build its own sign-in and settings, and
+  `ZESTREL_API` points it elsewhere. `ZESTREL_THROUGH_MEMORY` draws video the way Linux does.
 - **Video:** `crates/media` encodes, decodes and draws H.264 through Vulkan on NVIDIA, AMD and Intel cards, on Windows
-  and Linux. Macs will use Apple's encoder. Only changed areas are converted. The app doesn't use it yet, and only NVIDIA
-  on Windows is tested. NVIDIA's decoder reads its settings at submit, so they have to live until then.
-- **Status:** accounts, the live list and friends work. Decided but not built: iroh for connections (its relay exists,
-  nothing uses it yet), a Windows service for the login screen, file copying in both
-  directions, video in a native child window on the GPUI
-  window, and a congestion controller of our own (see [docs/latency.md](docs/latency.md)).
+  and Linux. Macs will use Apple's encoder. Only changed areas are converted. Only NVIDIA on Windows is tested. HDR monitors must be captured with 16 bits per color, the ordinary way
+  brightens everything. On Windows, video goes into a child window that has to be layered, because GPUI's own window has
+  no surface to draw on. Linux copies pictures through memory, Macs hand them to GPUI. NVIDIA's decoder reads its settings at submit, so they have to live until then.
+- **Status:** accounts, the live list, friends, and sessions with Windows hosts work. Two real computers, the relay
+  during a session, several monitors, and viewing from macOS and Linux are untested. Decided but not built: a Windows
+  service for the login screen and admin prompts, sound, controllers, and file copying in both directions.
   The look is settled, see [docs/design.md](docs/design.md): follow it in the app and on the website.
   Undecided: code signing, the license, pricing.
   Confirm before assuming.

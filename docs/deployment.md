@@ -107,5 +107,5 @@ curl -o /dev/null -w '%{http_code}\n' https://zestrel.app/apps/zestrel_relay    
 
 ## Not set up yet
 
-The relay doesn't answer iroh's address lookups over UDP port 7842. They help computers behind routers find a direct path,
-and are needed before the first real sessions.
+The relay doesn't answer iroh's address lookups over UDP port 7842. They help computers behind different routers find a direct path.
+Without them more sessions go through the relay, which works but adds delay and uses the server's bandwidth.
