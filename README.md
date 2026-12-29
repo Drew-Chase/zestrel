@@ -35,8 +35,11 @@ That is one PC talking to itself with an NVIDIA GPU, so a real network and the m
 |---|---|---|
 | Desktop app | `apps/desktop` | The app on every computer, drawn with [GPUI](https://www.gpui.rs) |
 | Server | `apps/server` | A JSON API for accounts and devices, with [Actix](https://actix.rs) and MySQL |
+| Relay | `apps/relay` | Passes encrypted traffic along when two computers can't connect directly |
+| Website | `website` | [zestrel.app](https://zestrel.app) |
 | Protocol | `crates/protocol` | Messages the two share |
 | Brand | `crates/brand` | Product name and app ID |
+| Hosting | `crates/hosting` | Restarts the server and the relay after an upload |
 
 The server only introduces computers to each other. [iroh](https://www.iroh.computer) will connect them directly, falling
 back to a self-hosted relay when a network blocks that.
@@ -48,12 +51,15 @@ development database. Windows also needs the MSVC C++ build tools. On Debian and
 system libraries.
 
 ```sh
-just dev-server   # the API at http://127.0.0.1:8080/api/, with its database
+just dev-server   # the API at http://127.0.0.1:8090/api/, with its database
+just dev-relay    # the relay at http://127.0.0.1:8091/
+just dev-website  # the website at http://localhost:3000/, needs Node.js and pnpm
 just dev          # the desktop app
 just ci           # every check
 just latency      # the latency test: Windows, an NVIDIA GPU, and FFmpeg's development files in FFMPEG_DIR
 ```
 
-`just` lists every command. The API's settings are described in
-[apps/server/.env.example](apps/server/.env.example). The development database lives in memory, so `just db-down` empties
-it.
+`just` lists every command. The development database lives in memory, so `just db-down` empties it.
+
+[.env.example](.env.example) describes the settings of the API and the relay, and
+[docs/deployment.md](docs/deployment.md) how they and the website are published.

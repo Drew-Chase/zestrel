@@ -18,6 +18,9 @@ an account and introduces them to each other. See [README.md](README.md).
 |---|---|---|---|
 | `zestrel` | `apps/desktop` | The desktop app | Windows, macOS, Linux |
 | `zestrel_server` | `apps/server` | JSON API, no web pages | The owner's server |
+| `zestrel_relay` | `apps/relay` | Relay for connections that can't be direct, built on iroh-relay | The owner's server |
+| `zestrel_hosting` | `crates/hosting` | Restarts the server and the relay after an upload | The owner's server |
+| website | `website` | Static page for zestrel.app, Vite and Tailwind | The owner's web host |
 | `zestrel_protocol` | `crates/protocol` | Messages shared by the API and the apps | Everywhere |
 | `zestrel_brand` | `crates/brand` | Product name and app ID | Everywhere |
 | `latency` | `spikes/latency` | Throwaway latency test, its own workspace | Windows |
@@ -31,8 +34,8 @@ Key facts:
 - **Key dependencies:** `gpui-kit` (UI), `actix-web`, `sqlx` (MySQL), `tokio`.
 - **Target platform(s):** Windows and Linux hosts first, macOS hosts last. The viewer runs on all three.
 - **Data / formats / protocols:** JSON over HTTP between app and API. Peer-to-peer messages don't exist yet.
-- **Status:** early scaffolding. Decided but not built: iroh for connections with a self-hosted
-  relay, GPU encoding, a Windows service for the login screen, file copying in both
+- **Status:** early scaffolding. Decided but not built: iroh for connections (its relay exists,
+  nothing uses it yet), GPU encoding, a Windows service for the login screen, file copying in both
   directions, email verification over SMTP, video in a native child window on the GPUI
   window, and a congestion controller of our own (see [docs/latency.md](docs/latency.md)).
   The interface gets a modern design researched on Mobbin, with a custom window frame on all
@@ -128,6 +131,7 @@ When reasoning about a change or answering a question about impact, work through
 - The server's tests need `just db-up`. Each test makes its own database.
 - Keep the compose file's project `name`. Without it, starting the database replaces the
   containers of other projects that also use a `.docker` folder.
+- A push to `master` publishes the website, API and relay over FTP. See [docs/deployment.md](docs/deployment.md).
 - `apps/server` is formatted with tabs, everything else with spaces.
 - Never commit secrets, private keys, or credentials
 - Never use Python for any tooling or scripts
