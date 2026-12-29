@@ -11818,10 +11818,24 @@ dependencies = [
 name = "zestrel_hosting"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "data-encoding",
+ "hmac",
  "sha2",
  "tempfile",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "zestrel_media"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "ash",
+ "tracing",
+ "tracing-subscriber",
+ "windows 0.62.2",
 ]
 
 [[package]]
