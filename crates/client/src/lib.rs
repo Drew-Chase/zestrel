@@ -12,8 +12,8 @@ use serde::de::DeserializeOwned;
 use uuid::Uuid;
 use zestrel_protocol::{
     Challenge, CodeNeeded, CodeSent, ConfirmAuthenticator, DeviceProof, Failure, Forgot, Invite, Login, LoginCode,
-    NewAuthenticator, RecoveryCodes, Register, RemoveAuthenticator, Rename, Reset, SecondStep, Security, Session,
-    StartAuthenticator, System, Verify, proof_message,
+    NewAuthenticator, RecoveryCodes, Register, RemoveAuthenticator, Rename, Reset, Route, SecondStep, Security,
+    Session, StartAuthenticator, System, Verify, proof_message,
 };
 
 pub use live::Live;
@@ -207,6 +207,11 @@ impl Client {
     pub async fn share(&self, token: &str, device: Uuid, friend: Uuid, is_shared: bool) -> Result<()> {
         let method = if is_shared { Method::PUT } else { Method::DELETE };
         finish(self.signed_in(method, &format!("devices/{device}/friends/{friend}"), token)).await
+    }
+
+    /// Announces this computer to another one and returns how to reach that one.
+    pub async fn start_session(&self, token: &str, device: Uuid) -> Result<Route> {
+        answer(self.signed_in(Method::POST, &format!("devices/{device}/sessions"), token)).await
     }
 
     async fn prove(&self, email: &str, computer: &Computer) -> Result<DeviceProof> {

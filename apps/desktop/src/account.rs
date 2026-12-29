@@ -139,6 +139,7 @@ impl Shell {
             }
             Live::Disconnected => online.is_connected = false,
             Live::SignedOut => self.was_signed_out(window, cx),
+            Live::Relay(_) | Live::Visitor(_) | Live::Dismiss(_) => {}
         }
         cx.notify();
     }
@@ -395,6 +396,7 @@ mod tests {
             online,
             address: None,
             last_seen: 0,
+            accepts_sessions: false,
         };
         let mut devices = [
             device(1, "Attic", false),

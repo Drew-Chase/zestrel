@@ -5,6 +5,7 @@ use color_eyre::Result;
 use color_eyre::eyre::{bail, eyre};
 
 use lettre::message::Mailbox;
+use zestrel_hosting::RelayPasses;
 
 use crate::DEBUG;
 
@@ -19,6 +20,14 @@ pub struct Settings {
 	pub bind_address: String,
 	pub port: u16,
 	pub mail: Option<MailSettings>,
+	pub relay: RelaySettings,
+}
+
+/// The relay reads the same two settings.
+#[derive(Clone)]
+pub struct RelaySettings {
+	pub url: String,
+	pub passes: RelayPasses,
 }
 
 pub struct MailSettings {
@@ -66,12 +75,21 @@ impl Settings {
 				})
 			}
 		};
+		let relay = RelaySettings {
+			url: match var("RELAY_URL") {
+				Some(url) => url,
+				None if debug => "http://localhost:8091".to_string(),
+				None => "https://relay.zestrel.app".to_string(),
+			},
+			passes: RelayPasses::new(var("RELAY_ACCESS_TOKEN"), debug).map_err(|e| eyre!("{e}"))?,
+		};
 		let bind_address = var("BIND_ADDRESS").unwrap_or_else(|| "127.0.0.1".to_string());
 		Ok(Self {
 			database_url,
 			bind_address,
 			port: port("API_PORT", DEFAULT_PORT)?,
 			mail,
+			relay,
 		})
 	}
 }
@@ -84,6 +102,18 @@ mod tests {
 	fn release_needs_a_database_url() {
 		assert!(Settings::load(|_| None, false).is_err());
 		assert!(Settings::load(|_| None, true).is_ok());
+		let with = |token: &'static str| {
+			Settings::load(
+				|name| match name {
+					"DATABASE_URL" => Some("mysql://localhost/zestrel".into()),
+					"RELAY_ACCESS_TOKEN" => Some(token.into()),
+					_ => None,
+				},
+				false,
+			)
+		};
+		assert!(with("short").is_err());
+		assert!(with("0123456789abcdef0123456789abcdef").is_ok());
 	}
 
 	#[test]

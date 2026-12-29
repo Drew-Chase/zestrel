@@ -1,6 +1,7 @@
 // The connection every signed-in computer keeps open. It is what makes a computer online, and it brings the
 // account's computers and friends whenever something about them changes.
 
+use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 use actix_web::{HttpRequest, HttpResponse, get, web};
@@ -10,17 +11,21 @@ use sqlx::MySqlPool;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::time::interval;
 use tracing::*;
-use zestrel_protocol::ServerMessage;
+use uuid::Uuid;
+use zestrel_protocol::{ClientMessage, Hosting, MAX_ADDRESSES, MAX_VISITORS, ServerMessage};
 
+use crate::util::config::RelaySettings;
 use crate::util::limits::client_address;
-use crate::util::presence::{Event, Presence};
+use crate::util::presence::{Event, Online, Presence};
 use crate::util::session::SignedIn;
-use crate::util::{devices, friends};
+use crate::util::{devices, friends, visits};
 
 const PING_EVERY: Duration = Duration::from_secs(20);
 /// A computer that lost its network doesn't say goodbye.
 const GONE_AFTER: Duration = Duration::from_secs(50);
 const MAX_MESSAGE: usize = 4096;
+/// Relay passes last a day.
+const NEW_PASS_EVERY: Duration = Duration::from_secs(12 * 60 * 60);
 
 /// GET /ws
 #[get("/ws")]
@@ -30,13 +35,23 @@ async fn connect(
 	stream: web::Payload,
 	pool: web::Data<MySqlPool>,
 	presence: web::Data<Presence>,
+	relay: web::Data<RelaySettings>,
 ) -> actix_web::Result<HttpResponse> {
 	let address = client_address(&req);
 	let (response, session, messages) = actix_ws::handle(&req, stream)?;
 	devices::seen(&pool, signed_in.device_id, address).await?;
 	actix_web::rt::spawn(async move {
 		let (online, events) = presence.connect(signed_in.user_id, signed_in.device_id);
-		let reason = serve(&signed_in, session.clone(), messages, events, &pool, &presence).await;
+		let reason = serve(
+			&signed_in,
+			session.clone(),
+			messages,
+			(&online, events),
+			&pool,
+			&presence,
+			&relay,
+		)
+		.await;
 		// Written before going offline, because that makes the others look at the list again.
 		if let Err(e) = devices::seen(&pool, signed_in.device_id, address).await {
 			warn!("a computer's last visit was not saved: {e}");
@@ -51,53 +66,81 @@ async fn serve(
 	signed_in: &SignedIn,
 	mut session: actix_ws::Session,
 	messages: MessageStream,
-	mut events: UnboundedReceiver<Event>,
+	(online, mut events): (&Online, UnboundedReceiver<Event>),
 	pool: &MySqlPool,
 	presence: &Presence,
+	relay: &RelaySettings,
 ) -> Option<CloseReason> {
 	let mut messages = messages
 		.max_frame_size(MAX_MESSAGE)
 		.aggregate_continuations()
 		.max_continuation_size(MAX_MESSAGE);
 	let mut ping = interval(PING_EVERY);
+	let mut new_pass = interval(NEW_PASS_EVERY);
 	let mut last_sent = None;
+	let mut visitors = Vec::new();
 	let mut last_heard = Instant::now();
 	loop {
 		tokio::select! {
 			event = events.recv() => {
-				let mut event = event?;
+				let mut event = Some(event?);
 				// Several changes at once need only one new list.
-				while event == Event::Changed && let Ok(next) = events.try_recv() {
-					event = next;
-				}
-				let message = match event {
-					Event::Replaced => return Some(CloseCode::Policy.into()),
-					Event::SignedOut => ServerMessage::SignedOut,
-					Event::Changed => match friends::overview(pool, presence, signed_in).await {
-						// Friends' changes are announced even when they show nothing new here.
-						Ok(overview) if last_sent.as_ref() == Some(&overview) => continue,
-						Ok(overview) if overview.devices.iter().any(|device| device.id == signed_in.device_id) => {
-							last_sent = Some(overview.clone());
-							ServerMessage::Overview(overview)
+				let mut has_changed = false;
+				while let Some(next) = event {
+					match next {
+						Event::Changed => has_changed = true,
+						Event::Replaced => return Some(CloseCode::Policy.into()),
+						Event::SignedOut => {
+							send(&mut session, &ServerMessage::SignedOut).await?;
+							return Some(CloseCode::Normal.into());
 						}
-						Ok(_) => ServerMessage::SignedOut,
-						Err(e) => {
-							error!("the account could not be read: {e}");
-							return Some(CloseCode::Error.into());
-						}
-					},
-				};
-				let text = serde_json::to_string(&message).expect("messages are plain data");
-				session.text(text).await.ok()?;
-				if message == ServerMessage::SignedOut {
-					return Some(CloseCode::Normal.into());
+						Event::Visitor(visitor) => send(&mut session, &ServerMessage::Visitor(visitor)).await?,
+					}
+					event = events.try_recv().ok();
 				}
+				if !has_changed {
+					continue;
+				}
+				dismiss(&mut session, pool, signed_in, &visitors).await?;
+				match friends::overview(pool, presence, signed_in).await {
+					// Friends' changes are announced even when they show nothing new here.
+					Ok(overview) if last_sent.as_ref() == Some(&overview) => {}
+					Ok(overview) if overview.devices.iter().any(|device| device.id == signed_in.device_id) => {
+						last_sent = Some(overview.clone());
+						send(&mut session, &ServerMessage::Overview(overview)).await?;
+					}
+					Ok(_) => {
+						send(&mut session, &ServerMessage::SignedOut).await?;
+						return Some(CloseCode::Normal.into());
+					}
+					Err(e) => {
+						error!("the account could not be read: {e}");
+						return Some(CloseCode::Error.into());
+					}
+				}
+			}
+			_ = new_pass.tick() => {
+				let pass = visits::relay_pass(pool, relay, signed_in.device_id).await.ok()?;
+				send(&mut session, &ServerMessage::Relay(pass)).await?;
 			}
 			message = messages.next() => {
 				last_heard = Instant::now();
 				match message?.ok()? {
 					AggregatedMessage::Ping(content) => session.pong(&content).await.ok()?,
 					AggregatedMessage::Close(reason) => return reason,
+					AggregatedMessage::Text(text) => match serde_json::from_str(&text) {
+						Ok(ClientMessage::Hosting(hosting)) if is_sensible(&hosting) => {
+							visitors.clone_from(&hosting.visitors);
+							online.set_hosting(Some(hosting));
+							// Someone may have lost access while this computer or the server was away.
+							dismiss(&mut session, pool, signed_in, &visitors).await?;
+						}
+						Ok(ClientMessage::NotHosting) => {
+							visitors.clear();
+							online.set_hosting(None);
+						}
+						_ => debug!("ignoring a message from a computer"),
+					},
 					_ => {}
 				}
 			}
@@ -109,6 +152,42 @@ async fn serve(
 			}
 		}
 	}
+}
+
+async fn send(session: &mut actix_ws::Session, message: &ServerMessage) -> Option<()> {
+	let text = serde_json::to_string(message).expect("messages are plain data");
+	session.text(text).await.ok()
+}
+
+/// Ends the sessions of those who may no longer use this computer.
+async fn dismiss(
+	session: &mut actix_ws::Session,
+	pool: &MySqlPool,
+	signed_in: &SignedIn,
+	visitors: &[Uuid],
+) -> Option<()> {
+	for device in visitors {
+		match visits::visitor(pool, *device, signed_in.device_id).await {
+			Ok(Some(_)) => {}
+			Ok(None) => send(session, &ServerMessage::Dismiss { device: *device }).await?,
+			// Connecting again repeats the check.
+			Err(e) => {
+				error!("a visitor could not be checked: {e}");
+				return None;
+			}
+		}
+	}
+	Some(())
+}
+
+/// These are passed on to other computers.
+fn is_sensible(hosting: &Hosting) -> bool {
+	hosting.visitors.len() <= MAX_VISITORS
+		&& hosting.addresses.len() <= MAX_ADDRESSES
+		&& hosting
+			.addresses
+			.iter()
+			.all(|address| address.parse::<SocketAddr>().is_ok())
 }
 
 pub fn configure(cfg: &mut web::ServiceConfig) {

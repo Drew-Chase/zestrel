@@ -59,7 +59,7 @@ async fn main() -> Result<()> {
 
 async fn start(settings: Settings) -> Result<Server> {
     let mut relay = RelayConfig::new(settings.address);
-    relay.access = std::sync::Arc::new(access::SharedToken::new(settings.token));
+    relay.access = std::sync::Arc::new(access::Passes(settings.passes));
     relay.relay_urls = Some(settings.urls);
     relay.limits.client_rx = Some(ClientRateLimit::new(settings.client_bytes_per_second));
     let mut server = ServerConfig::default();

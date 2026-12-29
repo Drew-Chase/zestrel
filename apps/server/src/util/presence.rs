@@ -5,8 +5,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use uuid::Uuid;
+use zestrel_protocol::{Hosting, Visitor};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
 	/// Something about the account or its friends is no longer the same.
 	Changed,
@@ -14,11 +15,15 @@ pub enum Event {
 	SignedOut,
 	/// It connected again, so this connection is a leftover.
 	Replaced,
+	/// Another computer is about to start a session with it.
+	Visitor(Visitor),
 }
 
 struct Connection {
 	number: u64,
 	events: UnboundedSender<Event>,
+	/// Only while it accepts sessions.
+	hosting: Option<Hosting>,
 }
 
 #[derive(Default)]
@@ -61,11 +66,14 @@ impl Presence {
 			let mut connected = self.lock();
 			connected.last_number += 1;
 			let number = connected.last_number;
-			let before = connected
-				.users
-				.entry(user)
-				.or_default()
-				.insert(device, Connection { number, events });
+			let before = connected.users.entry(user).or_default().insert(
+				device,
+				Connection {
+					number,
+					events,
+					hosting: None,
+				},
+			);
 			if let Some(before) = before {
 				let _ = before.events.send(Event::Replaced);
 			}
@@ -86,6 +94,23 @@ impl Presence {
 			.users
 			.get(&user)
 			.is_some_and(|devices| devices.contains_key(&device))
+	}
+
+	pub fn accepts_sessions(&self, user: Uuid, device: Uuid) -> bool {
+		self.hosting(user, device).is_some()
+	}
+
+	fn hosting(&self, user: Uuid, device: Uuid) -> Option<Hosting> {
+		self.lock().users.get(&user)?.get(&device)?.hosting.clone()
+	}
+
+	/// Announces a visitor to a computer and returns where it can be reached, or `None` when it accepts no sessions.
+	pub fn announce(&self, user: Uuid, device: Uuid, visitor: Visitor) -> Option<Vec<String>> {
+		let connected = self.lock();
+		let connection = connected.users.get(&user)?.get(&device)?;
+		let hosting = connection.hosting.as_ref()?;
+		connection.events.send(Event::Visitor(visitor)).ok()?;
+		Some(hosting.addresses.clone())
 	}
 
 	/// Tells every connected computer of an account and of its friends to look again.
@@ -124,6 +149,27 @@ pub struct Online {
 	user: Uuid,
 	device: Uuid,
 	number: u64,
+}
+
+impl Online {
+	/// Remembers whether this computer accepts sessions.
+	pub fn set_hosting(&self, hosting: Option<Hosting>) {
+		let is_news = {
+			let mut connected = self.presence.lock();
+			let connection = connected
+				.users
+				.get_mut(&self.user)
+				.and_then(|devices| devices.get_mut(&self.device))
+				.filter(|connection| connection.number == self.number);
+			let Some(connection) = connection else { return };
+			let is_news = connection.hosting.is_some() != hosting.is_some();
+			connection.hosting = hosting;
+			is_news
+		};
+		if is_news {
+			self.presence.changed(self.user);
+		}
+	}
 }
 
 impl Drop for Online {

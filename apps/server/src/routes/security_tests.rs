@@ -13,8 +13,7 @@ const USED: &str = "wrong or was already used";
 impl Server {
 	/// As if every sign-in so far came from somewhere else.
 	async fn move_away(&self) {
-		self.run("UPDATE authorized_ips SET ip = CONCAT('203.0.113.', FLOOR(RAND() * 250))")
-			.await;
+		self.run("UPDATE authorized_ips SET ip = HEX(id)").await;
 	}
 
 	async fn run(&self, query: &'static str) {

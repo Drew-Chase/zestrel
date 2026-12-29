@@ -1,11 +1,15 @@
 //! Lets the API and the relay go live by being uploaded. Supervisor starts them again whenever they exit, so a running
 //! program only has to stop once a complete new version lies in its place.
 
+mod relay_pass;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
+
+pub use relay_pass::RelayPasses;
 
 const CHECK_EVERY: Duration = Duration::from_secs(5);
 

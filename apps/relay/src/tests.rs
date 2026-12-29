@@ -4,6 +4,7 @@ use std::net::TcpListener;
 use iroh_base::{RelayUrl, SecretKey};
 use iroh_relay::client::ClientBuilder;
 use iroh_relay::tls::{CaTlsConfig, default_provider};
+use zestrel_hosting::RelayPasses;
 
 use crate::settings::Settings;
 use crate::start;
@@ -40,7 +41,7 @@ fn bad_settings_are_refused() {
 }
 
 #[tokio::test]
-async fn only_apps_with_the_token_get_in() {
+async fn only_computers_with_a_pass_get_in() {
     let port = TcpListener::bind(("127.0.0.1", 0))
         .unwrap()
         .local_addr()
@@ -57,9 +58,20 @@ async fn only_apps_with_the_token_get_in() {
     let relay = start(load(&settings, true).unwrap()).await.unwrap();
     let url: RelayUrl = address.parse().unwrap();
     let tls = CaTlsConfig::default().client_config(default_provider()).unwrap();
-    for (token, admitted) in [(Some(TOKEN), true), (Some("wrong"), false), (None, false)] {
+    let passes = RelayPasses::new(Some(TOKEN.to_owned()), false).unwrap();
+    let (key, other) = (SecretKey::generate(), SecretKey::generate());
+    let (own, others) = (
+        passes.issue(key.public().as_bytes()),
+        passes.issue(other.public().as_bytes()),
+    );
+    for (token, admitted) in [
+        (Some(own.as_str()), true),
+        (Some(&others), false),
+        (Some(TOKEN), false),
+        (None, false),
+    ] {
         let mut client =
-            ClientBuilder::new(url.clone(), SecretKey::generate(), Default::default()).tls_client_config(tls.clone());
+            ClientBuilder::new(url.clone(), key.clone(), Default::default()).tls_client_config(tls.clone());
         if let Some(token) = token {
             client = client.auth_token(token);
         }

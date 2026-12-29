@@ -112,6 +112,7 @@ pub async fn list(pool: &MySqlPool, presence: &Presence, user: Uuid) -> Result<V
 	.await?;
 	let devices = rows.into_iter().map(|row| Device {
 		online: presence.is_online(user, row.id),
+		accepts_sessions: presence.accepts_sessions(user, row.id),
 		id: row.id,
 		name: row.name,
 		system: System::from_name(&row.operating_system),

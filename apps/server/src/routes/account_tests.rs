@@ -6,11 +6,14 @@ use std::time::Duration;
 use actix_web::{App, HttpServer};
 use sqlx::MySqlPool;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+use tokio::sync::watch;
 use uuid::Uuid;
 use zestrel_client::{Client, Computer, Error, Live, SecretKey, SignIn};
-use zestrel_protocol::{Device, Session};
+use zestrel_hosting::RelayPasses;
+use zestrel_protocol::{Device, Hosting, Session};
 
 use crate::Services;
+use crate::util::config::RelaySettings;
 use crate::util::mail::{Mail, Mailer};
 
 pub(super) const EMAIL: &str = "ada@example.com";
@@ -26,7 +29,7 @@ pub(super) struct Server {
 impl Server {
 	pub(super) async fn start(pool: MySqlPool) -> Self {
 		let outbox = Arc::<Mutex<Vec<Mail>>>::default();
-		let services = Services::new(pool.clone(), Mailer::Outbox(outbox.clone()));
+		let services = Services::new(pool.clone(), Mailer::Outbox(outbox.clone()), relay());
 		let server = HttpServer::new(move || App::new().configure(|cfg| services.register(cfg)))
 			.workers(1)
 			.shutdown_timeout(0)
@@ -80,11 +83,27 @@ impl Server {
 	}
 
 	pub(super) fn listen(&self, session: &Session) -> UnboundedReceiver<Live> {
+		self.host(session, watch::channel(None).1)
+	}
+
+	/// Also says that the computer accepts sessions.
+	pub(super) fn host(&self, session: &Session, hosting: watch::Receiver<Option<Hosting>>) -> UnboundedReceiver<Live> {
 		let (sender, receiver) = unbounded_channel();
 		let (client, token) = (self.client.clone(), session.token.clone());
-		tokio::spawn(async move { client.stay_online(&token, sender).await });
+		tokio::spawn(async move { client.stay_online(&token, sender, hosting).await });
 		receiver
 	}
+}
+
+pub(super) fn relay() -> RelaySettings {
+	RelaySettings {
+		url: "http://localhost:8091".to_string(),
+		passes: passes(),
+	}
+}
+
+pub(super) fn passes() -> RelayPasses {
+	RelayPasses::new(None, true).unwrap()
 }
 
 pub(super) fn computer(name: &str) -> Computer {

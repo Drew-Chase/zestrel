@@ -88,6 +88,7 @@ async fn shared_with(pool: &MySqlPool, presence: &Presence, user: Uuid) -> Resul
 	.await?;
 	let devices = rows.into_iter().map(|row| SharedDevice {
 		online: presence.is_online(row.owner_id, row.id),
+		accepts_sessions: presence.accepts_sessions(row.owner_id, row.id),
 		id: row.id,
 		owner: row.email,
 		name: row.name,

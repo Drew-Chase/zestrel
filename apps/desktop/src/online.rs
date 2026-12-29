@@ -36,6 +36,10 @@ where
 /// Keeps this computer online until the receiver is dropped.
 pub fn stay_online(token: String) -> UnboundedReceiver<Live> {
     let (sender, receiver) = unbounded_channel();
-    RUNTIME.spawn(async move { CLIENT.stay_online(&token, sender).await });
+    RUNTIME.spawn(async move {
+        CLIENT
+            .stay_online(&token, sender, tokio::sync::watch::channel(None).1)
+            .await
+    });
     receiver
 }

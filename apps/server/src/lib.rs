@@ -6,6 +6,7 @@ use serde_json::json;
 use sqlx::MySqlPool;
 use tracing::*;
 
+use util::config::RelaySettings;
 use util::device_key::Challenges;
 use util::http_error::Error;
 use util::mail::Mailer;
@@ -24,15 +25,17 @@ struct Services {
 	mailer: Mailer,
 	challenges: Challenges,
 	presence: Presence,
+	relay: RelaySettings,
 }
 
 impl Services {
-	fn new(pool: MySqlPool, mailer: Mailer) -> Self {
+	fn new(pool: MySqlPool, mailer: Mailer, relay: RelaySettings) -> Self {
 		Self {
 			pool,
 			mailer,
 			challenges: Challenges::new(),
 			presence: Presence::default(),
+			relay,
 		}
 	}
 
@@ -42,6 +45,7 @@ impl Services {
 			.app_data(web::Data::new(self.mailer.clone()))
 			.app_data(web::Data::new(self.challenges.clone()))
 			.app_data(web::Data::new(self.presence.clone()))
+			.app_data(web::Data::new(self.relay.clone()))
 			.app_data(
 				web::PathConfig::default()
 					.error_handler(|_, _| Error::NotFound("There is nothing here".to_string()).into()),
@@ -75,7 +79,7 @@ pub async fn run() -> Result<()> {
 		"starting on http://{}:{}/", settings.bind_address, settings.port
 	);
 	actix_web::rt::spawn(clean_up_hourly(pool.clone()));
-	let services = Services::new(pool, Mailer::new(settings.mail, DEBUG)?);
+	let services = Services::new(pool, Mailer::new(settings.mail, DEBUG)?, settings.relay);
 	let server = HttpServer::new(move || {
 		App::new()
 			.wrap(middleware::Logger::default())

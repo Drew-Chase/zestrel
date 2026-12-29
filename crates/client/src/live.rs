@@ -2,12 +2,14 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::watch;
 use tokio::time::{sleep, timeout};
 use tokio_tungstenite::connect_async_with_config;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::{HeaderValue, StatusCode, header::AUTHORIZATION};
 use tokio_tungstenite::tungstenite::{Error as SocketError, Message};
-use zestrel_protocol::{Overview, ServerMessage};
+use uuid::Uuid;
+use zestrel_protocol::{ClientMessage, Hosting, Overview, RelayPass, ServerMessage, Visitor};
 
 use crate::Client;
 
@@ -24,6 +26,11 @@ pub enum Live {
     Disconnected,
     /// The token doesn't work any more. Nothing follows.
     SignedOut,
+    Relay(RelayPass),
+    /// This computer may start a session here within the next minute.
+    Visitor(Visitor),
+    /// This computer's session has to end.
+    Dismiss(Uuid),
 }
 
 enum Ended {
@@ -37,11 +44,16 @@ enum Ended {
 
 impl Client {
     /// Keeps this computer online and reports the account's computers and friends. Connects again by itself, and only ends when the
-    /// token stops working or nobody listens.
-    pub async fn stay_online(&self, token: &str, listener: UnboundedSender<Live>) {
+    /// token stops working or nobody listens. `hosting` tells the server whether this computer accepts sessions.
+    pub async fn stay_online(
+        &self,
+        token: &str,
+        listener: UnboundedSender<Live>,
+        mut hosting: watch::Receiver<Option<Hosting>>,
+    ) {
         let mut wait = FIRST_WAIT;
         loop {
-            match self.connect(token, &listener).await {
+            match self.connect(token, &listener, &mut hosting).await {
                 Ended::SignedOut => {
                     let _ = listener.send(Live::SignedOut);
                     return;
@@ -62,7 +74,12 @@ impl Client {
         }
     }
 
-    async fn connect(&self, token: &str, listener: &UnboundedSender<Live>) -> Ended {
+    async fn connect(
+        &self,
+        token: &str,
+        listener: &UnboundedSender<Live>,
+        hosting: &mut watch::Receiver<Option<Hosting>>,
+    ) -> Ended {
         let lost = |was_connected| Ended::Lost { was_connected };
         // "http" becomes "ws" and "https" becomes "wss".
         let address = format!("{}/ws", self.server).replacen("http", "ws", 1);
@@ -84,8 +101,23 @@ impl Client {
             }
             Err(_) => return lost(false),
         };
+        let mut was_hosting = false;
+        hosting.mark_changed();
         loop {
             let received = tokio::select! {
+                Ok(()) = hosting.changed() => {
+                    let message = match hosting.borrow_and_update().clone() {
+                        Some(hosting) => ClientMessage::Hosting(hosting),
+                        None if was_hosting => ClientMessage::NotHosting,
+                        None => continue,
+                    };
+                    was_hosting = message != ClientMessage::NotHosting;
+                    let text = serde_json::to_string(&message).expect("messages are plain data");
+                    if socket.send(Message::text(text)).await.is_err() {
+                        return lost(true);
+                    }
+                    continue;
+                }
                 received = timeout(SILENCE, socket.next()) => received,
                 () = listener.closed() => {
                     let _ = timeout(FIRST_WAIT, socket.close(None)).await;
@@ -102,15 +134,20 @@ impl Client {
                 }
                 continue;
             };
-            match serde_json::from_str(&text) {
-                Ok(ServerMessage::Overview(overview)) => {
-                    if listener.send(Live::Overview(overview)).is_err() {
-                        return Ended::NobodyListens;
-                    }
-                }
+            let news = match serde_json::from_str(&text) {
+                Ok(ServerMessage::Overview(overview)) => Live::Overview(overview),
+                Ok(ServerMessage::Relay(pass)) => Live::Relay(pass),
+                Ok(ServerMessage::Visitor(visitor)) => Live::Visitor(visitor),
+                Ok(ServerMessage::Dismiss { device }) => Live::Dismiss(device),
                 Ok(ServerMessage::SignedOut) => return Ended::SignedOut,
-                Ok(ServerMessage::Unknown) => {}
-                Err(error) => tracing::warn!("ignoring a message that makes no sense: {error}"),
+                Ok(ServerMessage::Unknown) => continue,
+                Err(error) => {
+                    tracing::warn!("ignoring a message that makes no sense: {error}");
+                    continue;
+                }
+            };
+            if listener.send(news).is_err() {
+                return Ended::NobodyListens;
             }
         }
     }

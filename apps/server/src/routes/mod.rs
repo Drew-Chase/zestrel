@@ -9,6 +9,9 @@ pub(crate) mod health;
 pub(crate) mod security;
 #[cfg(test)]
 mod security_tests;
+pub(crate) mod sessions;
+#[cfg(test)]
+mod sessions_tests;
 #[cfg(test)]
 mod tests;
 pub(crate) mod ws;
@@ -20,5 +23,6 @@ pub fn configure(cfg: &mut actix_web::web::ServiceConfig) {
 	friends::configure(cfg);
 	health::configure(cfg);
 	security::configure(cfg);
+	sessions::configure(cfg);
 	ws::configure(cfg);
 }

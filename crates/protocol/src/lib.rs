@@ -243,6 +243,9 @@ pub struct Device {
     pub address: Option<String>,
     /// In seconds since 1970.
     pub last_seen: i64,
+    /// Whether it can be controlled right now.
+    #[serde(default)]
+    pub accepts_sessions: bool,
     /// The friends who may use it, by account.
     pub shared_with: Vec<Uuid>,
 }
@@ -258,6 +261,9 @@ pub struct SharedDevice {
     pub online: bool,
     /// In seconds since 1970.
     pub last_seen: i64,
+    /// Whether it can be controlled right now.
+    #[serde(default)]
+    pub accepts_sessions: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -302,7 +308,63 @@ pub enum ServerMessage {
     Overview(Overview),
     /// The token stopped working.
     SignedOut,
+    /// Lets this computer use the relay. Sent at first and again before the pass expires.
+    Relay(RelayPass),
+    /// Another computer is about to connect to this one, and may.
+    Visitor(Visitor),
+    /// That computer may no longer use this one. Its session has to end at once.
+    Dismiss { device: Uuid },
     /// One that this version doesn't know yet.
     #[serde(other)]
     Unknown,
+}
+
+/// What a computer sends over its WebSocket. Older servers ignore it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ClientMessage {
+    /// It can be controlled. Sent again after each change.
+    Hosting(Hosting),
+    NotHosting,
+    /// One that this version doesn't know yet.
+    #[serde(other)]
+    Unknown,
+}
+
+pub const MAX_ADDRESSES: usize = 16;
+pub const MAX_VISITORS: usize = 32;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hosting {
+    /// Where others may reach it directly, such as `192.168.1.5:41000`.
+    pub addresses: Vec<String>,
+    /// The computers in a session with it. The server says when one of them may no longer.
+    pub visitors: Vec<Uuid>,
+}
+
+/// Admits one computer to the relay for a day.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RelayPass {
+    pub url: String,
+    pub token: String,
+}
+
+/// A computer that may start a session within the next minute.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Visitor {
+    pub device: Uuid,
+    /// Its public key. Whoever connects has to prove that they hold it.
+    pub key: String,
+    pub name: String,
+    /// The email address of its account.
+    pub owner: String,
+}
+
+/// How to reach a computer that expects a session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Route {
+    /// Its public key. Whoever answers has to prove that they hold it.
+    pub key: String,
+    pub addresses: Vec<String>,
+    pub relay: RelayPass,
 }
