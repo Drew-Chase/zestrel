@@ -7,9 +7,10 @@ use serde_json::Value;
 use sqlx::MySqlPool;
 
 use crate::Services;
+use crate::util::mail::Mailer;
 
 async fn get(pool: MySqlPool, path: &str) -> (StatusCode, Value) {
-	let services = Services { pool };
+	let services = Services::new(pool, Mailer::Log);
 	let app = test::init_service(App::new().configure(|cfg| services.register(cfg))).await;
 	let response = test::call_service(&app, test::TestRequest::get().uri(path).to_request()).await;
 	let status = response.status();

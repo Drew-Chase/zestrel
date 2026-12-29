@@ -10,5 +10,9 @@ pub async fn init_pool(url: &str) -> color_eyre::Result<Pool<MySql>> {
 		.await
 		.wrap_err("can't reach the database, in development start it with `just db-up`")?;
 	info!("Connected to database");
+
+	// Going back to an older build must work on a database a newer one already upgraded.
+	let mut migrations = sqlx::migrate!();
+	migrations.set_ignore_missing(true).run(&pool).await?;
 	Ok(pool)
 }

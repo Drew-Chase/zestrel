@@ -5,6 +5,8 @@ database := "docker compose -f .docker/mysql.compose.yaml"
 
 hosted_target := "x86_64-unknown-linux-musl"
 
+# The database tests share 20 connections and use up to 5 each.
+export RUST_TEST_THREADS := "4"
 export DATABASE_URL := env("DATABASE_URL", "mysql://root:root@127.0.0.1:13106/zestrel")
 
 [private]

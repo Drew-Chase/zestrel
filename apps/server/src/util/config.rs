@@ -4,9 +4,12 @@
 use color_eyre::Result;
 use color_eyre::eyre::{bail, eyre};
 
+use lettre::message::Mailbox;
+
 use crate::DEBUG;
 
 const DEFAULT_PORT: u16 = 8090;
+const DEFAULT_SMTP_PORT: u16 = 587;
 /// The `.docker/mysql.compose.yaml` database.
 const DEV_DATABASE_URL: &str = "mysql://root:root@127.0.0.1:13106/zestrel";
 
@@ -15,6 +18,15 @@ pub struct Settings {
 	/// Loopback in release: only the reverse proxy should reach the API.
 	pub bind_address: String,
 	pub port: u16,
+	pub mail: Option<MailSettings>,
+}
+
+pub struct MailSettings {
+	pub host: String,
+	pub port: u16,
+	pub username: String,
+	pub password: String,
+	pub from: Mailbox,
 }
 
 impl Settings {
@@ -30,19 +42,36 @@ impl Settings {
 			None if debug => DEV_DATABASE_URL.to_string(),
 			None => bail!("Can't start, DATABASE_URL is not set"),
 		};
-		let port = match var("API_PORT") {
-			None => DEFAULT_PORT,
+		let port = |name: &str, default: u16| match var(name) {
+			None => Ok(default),
 			Some(raw) => raw
 				.parse()
 				.ok()
 				.filter(|port| *port != 0)
-				.ok_or_else(|| eyre!("API_PORT must be a number from 1 to 65535, not '{raw}'"))?,
+				.ok_or_else(|| eyre!("{name} must be a number from 1 to 65535, not '{raw}'")),
+		};
+		let mail = match var("SMTP_HOST") {
+			None => None,
+			Some(host) => {
+				let needed = |name: &str| var(name).ok_or_else(|| eyre!("SMTP_HOST is set, so {name} is needed too"));
+				let from = needed("MAIL_FROM")?;
+				Some(MailSettings {
+					host,
+					port: port("SMTP_PORT", DEFAULT_SMTP_PORT)?,
+					username: needed("SMTP_USERNAME")?,
+					password: needed("SMTP_PASSWORD")?,
+					from: from
+						.parse()
+						.map_err(|e| eyre!("MAIL_FROM is not valid, '{from}': {e}"))?,
+				})
+			}
 		};
 		let bind_address = var("BIND_ADDRESS").unwrap_or_else(|| "127.0.0.1".to_string());
 		Ok(Self {
 			database_url,
 			bind_address,
-			port,
+			port: port("API_PORT", DEFAULT_PORT)?,
+			mail,
 		})
 	}
 }
@@ -62,6 +91,28 @@ mod tests {
 		let settings = Settings::load(|_| None, true).unwrap();
 		assert_eq!(settings.bind_address, "127.0.0.1");
 		assert_eq!(settings.port, 8090);
+	}
+
+	#[test]
+	fn mail_needs_all_its_settings() {
+		let load = |count: usize| {
+			let set = [
+				("SMTP_HOST", "mail.example.com"),
+				("SMTP_USERNAME", "zestrel"),
+				("SMTP_PASSWORD", "secret"),
+				("MAIL_FROM", "Zestrel <hello@example.com>"),
+			];
+			let var = move |name: &str| {
+				set[..count]
+					.iter()
+					.find(|(n, _)| *n == name)
+					.map(|(_, v)| v.to_string())
+			};
+			Settings::load(var, true).map(|settings| settings.mail)
+		};
+		assert!(load(0).unwrap().is_none());
+		assert!((1..4).all(|count| load(count).is_err()));
+		assert_eq!(load(4).unwrap().unwrap().port, 587);
 	}
 
 	#[test]

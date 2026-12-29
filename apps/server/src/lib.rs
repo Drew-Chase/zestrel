@@ -1,8 +1,15 @@
+use std::time::Duration;
+
 use actix_web::{App, HttpResponse, HttpServer, middleware, web};
 use color_eyre::Result;
 use serde_json::json;
 use sqlx::MySqlPool;
 use tracing::*;
+
+use util::device_key::Challenges;
+use util::http_error::Error;
+use util::mail::Mailer;
+use util::presence::Presence;
 
 mod routes;
 mod util;
@@ -14,12 +21,31 @@ pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "+", env!("BUILD"))
 #[derive(Clone)]
 struct Services {
 	pool: MySqlPool,
+	mailer: Mailer,
+	challenges: Challenges,
+	presence: Presence,
 }
 
 impl Services {
+	fn new(pool: MySqlPool, mailer: Mailer) -> Self {
+		Self {
+			pool,
+			mailer,
+			challenges: Challenges::new(),
+			presence: Presence::default(),
+		}
+	}
+
 	/// Mounts the API under `/api`.
 	fn register(&self, cfg: &mut web::ServiceConfig) {
 		cfg.app_data(web::Data::new(self.pool.clone()))
+			.app_data(web::Data::new(self.mailer.clone()))
+			.app_data(web::Data::new(self.challenges.clone()))
+			.app_data(web::Data::new(self.presence.clone()))
+			.app_data(
+				web::PathConfig::default()
+					.error_handler(|_, _| Error::NotFound("There is nothing here".to_string()).into()),
+			)
 			.app_data(web::JsonConfig::default().limit(4096).error_handler(|err, _req| {
 				let error = json!({ "error": format!("{err}") });
 				actix_web::error::InternalError::from_response(err, HttpResponse::BadRequest().json(error)).into()
@@ -48,13 +74,16 @@ pub async fn run() -> Result<()> {
 		version = VERSION,
 		"starting on http://{}:{}/api/", settings.bind_address, settings.port
 	);
-	let services = Services { pool };
+	actix_web::rt::spawn(clean_up_hourly(pool.clone()));
+	let services = Services::new(pool, Mailer::new(settings.mail, DEBUG)?);
 	let server = HttpServer::new(move || {
 		App::new()
 			.wrap(middleware::Logger::default())
 			.configure(|cfg| services.register(cfg))
 	})
 	.workers(4)
+	// Connected computers never hang up by themselves, and a new version waits for this.
+	.shutdown_timeout(3)
 	.bind((settings.bind_address, settings.port))?
 	.run();
 	if let Some(upload) = upload {
@@ -68,4 +97,19 @@ pub async fn run() -> Result<()> {
 
 	debug!("Server stopped");
 	Ok(())
+}
+
+async fn clean_up_hourly(pool: MySqlPool) {
+	let mut every_hour = actix_web::rt::time::interval(Duration::from_secs(3600));
+	loop {
+		every_hour.tick().await;
+		for query in [
+			"DELETE FROM email_codes WHERE expires_at < NOW(3)",
+			"DELETE FROM attempts WHERE created_at < NOW(3) - INTERVAL 1 DAY",
+		] {
+			if let Err(e) = sqlx::query(query).execute(&pool).await {
+				warn!("clean-up failed: {e}");
+			}
+		}
+	}
 }
