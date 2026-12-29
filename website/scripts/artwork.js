@@ -5,6 +5,8 @@ import sharp from "sharp";
 // Ember and Volt, the two brand colors, with the steps between them that keep their strength. See docs/design.md.
 const RAMP = ["#ff6a3d", "#fe3f80", "#da3ac4", "#9f49f2", "#4a5dfd"];
 const NIGHT = "#0e0b24";
+// The card in emails, which can't be see-through there.
+const CARD = "#181433";
 
 const channels = (hex) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
 
@@ -116,9 +118,30 @@ async function grain(image) {
   return sharp(data, {raw: info});
 }
 
+/** The top of every email: the glow, a wing and the name. Its lower edge fades into the card below it. */
+async function banner() {
+  const [width, height] = [1200, 420];
+  const name = await sharp({text: {
+    text: '<span foreground="#f4f4ff">Zestrel</span>',
+    font: "Unbounded ExtraBold 68",
+    fontfile: `${APP}/fonts/Unbounded_800ExtraBold.ttf`,
+    rgba: true,
+  }}).png().toBuffer();
+  const feathers = await picture(wing()).resize(640).extract({left: 0, top: 0, width: 500, height: 420}).png().toBuffer();
+  const fade = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><defs>
+    <linearGradient id="f" x1="0" x2="0" y1="0" y2="1"><stop offset=".6" stop-color="${CARD}" stop-opacity="0"/><stop offset="1" stop-color="${CARD}"/></linearGradient></defs>
+    <rect width="100%" height="100%" fill="url(#f)"/></svg>`);
+  const lit = await picture(glow(width, 675)).extract({left: 0, top: 100, width, height}).png().toBuffer();
+  return sharp(lit).composite([
+    {input: feathers, left: 700, top: 0},
+    {input: fade},
+    {input: name, left: 80, top: 170},
+  ]).jpeg({quality: 86, chromaSubsampling: "4:4:4"}).toBuffer();
+}
 const picture = (svg) => sharp(Buffer.from(svg));
 const APP = "../apps/desktop/assets";
 const SITE = "src/art";
+const SERVER = "../apps/server/assets";
 await Promise.all([APP, SITE].map((folder) => mkdir(folder, {recursive: true})));
 const wings = await picture(wing()).webp({quality: 88, alphaQuality: 95}).toBuffer();
 const sky = await (await grain(picture(glow(1920, 1080)))).webp({quality: 94}).toBuffer();
@@ -127,3 +150,5 @@ const files = await picture(exchange()).webp({quality: 90}).toBuffer();
 for (const folder of [APP, SITE]) {
   for (const [name, data] of [["wing", wings], ["glow", sky], ["exchange", files], ["computer", screen]]) await writeFile(`${folder}/${name}.webp`, data);
 }
+await mkdir(SERVER, {recursive: true});
+await writeFile(`${SERVER}/mail.jpg`, await banner());

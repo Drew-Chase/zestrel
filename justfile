@@ -39,11 +39,16 @@ dev-website: website-deps
 website-deps:
     pnpm install --frozen-lockfile
 
-[doc("Redraws the pictures the app and the website share")]
+[doc("Redraws the pictures the app and the website share, and the banner in emails")]
 [group("develop")]
 [working-directory("website")]
 artwork: website-deps
     node scripts/artwork.js
+
+[doc("Writes every email to target/mail, to look at them in a browser")]
+[group("develop")]
+mail-preview:
+    cargo test --package zestrel_server --lib -- --ignored --exact util::mail::tests::preview
 
 [doc("Starts the development database on port 13106")]
 [group("develop")]

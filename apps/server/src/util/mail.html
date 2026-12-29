@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<meta name="color-scheme" content="dark">
+<meta name="supported-color-schemes" content="dark">
+<title>{subject}</title>
+<style>
+:root {{ color-scheme: dark; }}
+@media (max-width: 480px) {{
+  .pad {{ padding-left: 24px !important; padding-right: 24px !important; }}
+  .code {{ font-size: 34px !important; letter-spacing: 6px !important; }}
+}}
+</style>
+</head>
+<body style="margin:0;padding:0;background:#0e0b24;" bgcolor="#0e0b24">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;">{preview}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#0e0b24" style="background:#0e0b24;">
+<tr><td align="center" style="padding:32px 12px;">
+<table role="presentation" width="560" cellpadding="0" cellspacing="0" border="0" bgcolor="#181433" style="width:100%;max-width:560px;background:#181433;border-radius:26px;overflow:hidden;font-family:Figtree,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+<tr><td style="font-size:28px;line-height:0;font-weight:800;color:#f4f4ff;"><img src="cid:banner" width="560" alt="Zestrel" style="display:block;width:100%;height:auto;border:0;border-radius:26px 26px 0 0;line-height:1.4;"></td></tr>
+<tr><td class="pad" style="padding:12px 40px 40px;">
+<h1 style="margin:0 0 12px;font-family:Unbounded,'Segoe UI Black','Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:26px;line-height:1.25;font-weight:800;color:#f4f4ff;">{heading}</h1>
+<p style="margin:0;font-size:16px;line-height:1.6;color:#f4f4ff;">{body}</p>
+{action}<p style="margin:28px 0 0;font-size:14px;line-height:1.6;color:#c6c5dd;">{note}</p>
+</td></tr>
+</table>
+<p style="margin:24px 0 0;font-family:Figtree,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.6;color:#c6c5dd;"><a href="https://zestrel.app" style="color:#c6c5dd;">zestrel.app</a></p>
+</td></tr>
+</table>
+</body>
+</html>

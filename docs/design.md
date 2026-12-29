@@ -38,8 +38,15 @@ else, regular and semibold. Both are under the SIL Open Font License.
 - The glow fills the window behind everything. Text sits on it directly or on a dark see-through card.
 - Cards have 26 px corners, buttons are pills.
 - An empty screen gets a large picture and one line that says what will be there.
-- Every picture is drawn by `website/scripts/artwork.js`. Change it and run `just artwork`, which writes them for the app
-  and the website.
+- Every picture is drawn by `website/scripts/artwork.js`. Change it and run `just artwork`, which writes them for the app,
+  the website and the emails.
+
+## Emails
+
+They use the same colors, but on solid backgrounds: mail programs drop see-through ones. The card is `#181433`, Night as it
+looks behind glass. The name is part of the banner picture, because mail programs don't load our fonts. Every message also
+has a text version, made from the same words. The layout is `apps/server/src/util/mail.html`, the words are in `mail.rs`
+next to it. Look at all of them with `just mail-preview`.
 
 ## In code
 
