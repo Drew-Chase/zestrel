@@ -1,11 +1,10 @@
-//! Measures the Vulkan encoder with moving pictures. On Windows, its own decoder checks the result.
+//! Measures the encoder and the decoder with moving noise, the hardest thing to encode.
 
 #[cfg(not(target_os = "macos"))]
 fn main() -> anyhow::Result<()> {
     use std::time::Instant;
 
-    use zestrel_media::vulkan::{Encoder, Gpu, Image};
-    use zestrel_media::{Changes, VideoFormat};
+    use zestrel_media::{Changes, Decoder, Encoder, Gpu, Image, VideoFormat};
 
     let (width, height) = (1920, 1080);
     let gpu = Gpu::new()?;
@@ -30,10 +29,8 @@ fn main() -> anyhow::Result<()> {
         .collect::<Result<_, _>>()?;
     let format = VideoFormat::fitting(width as u32, height as u32, 60);
     let mut encoder = Encoder::new(&gpu, format, 30_000_000)?;
-    #[cfg(windows)]
-    let mut decoder = zestrel_media::Decoder::new(&zestrel_media::Gpu::preferred()?, format)?;
-    let (mut times, mut bytes, mut decoded) = (Vec::new(), 0, 0);
-    let mut stream = Vec::new();
+    let mut decoder = Decoder::new(&gpu, format)?;
+    let (mut encoding, mut decoding, mut bytes) = (Vec::new(), Vec::new(), 0);
     for number in 0..300 {
         let start = Instant::now();
         let data = encoder.encode(
@@ -41,23 +38,20 @@ fn main() -> anyhow::Result<()> {
             &Changes::everything(1920, 1080),
             number % 100 == 0,
         )?;
-        times.push(start.elapsed());
+        encoding.push(start.elapsed());
         bytes += data.len();
-        #[cfg(windows)]
-        {
-            decoded += usize::from(decoder.decode(&data)?.is_some());
-        }
-        stream.extend(data);
+        let start = Instant::now();
+        decoder.decode(&data)?;
+        decoding.push(start.elapsed());
     }
-    if let Some(path) = std::env::args().nth(1) {
-        std::fs::write(path, &stream)?;
+    for (name, times) in [("encode", &mut encoding), ("decode", &mut decoding)] {
+        times.sort();
+        println!(
+            "{name}: p50 {:?}, p95 {:?}, p99 {:?}",
+            times[150], times[285], times[297]
+        );
     }
-    times.sort();
-    println!("p50 {:?}, p95 {:?}, p99 {:?}", times[150], times[285], times[297]);
-    println!(
-        "{decoded} of 300 decoded, {:.1} Mbit/s at 60 fps",
-        bytes as f64 * 8. / 5. / 1e6
-    );
+    println!("{:.1} Mbit/s at 60 fps", bytes as f64 * 8. / 5. / 1e6);
     Ok(())
 }
 

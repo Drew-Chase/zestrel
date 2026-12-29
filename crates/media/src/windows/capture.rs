@@ -97,13 +97,6 @@ pub struct CapturedPointer {
     pub shape: Option<PointerShape>,
 }
 
-/// The screen at one moment.
-#[derive(Clone)]
-pub struct Grab {
-    pub(crate) texture: ID3D11Texture2D,
-    pub(crate) rotation: DXGI_MODE_ROTATION,
-}
-
 /// Watches one monitor. Belongs to the thread that made it.
 pub struct Capture {
     gpu: Gpu,
@@ -149,10 +142,6 @@ impl Capture {
         })
     }
 
-    pub fn gpu(&self) -> &Gpu {
-        &self.gpu
-    }
-
     /// Of the pictures, before a rotated monitor's are turned.
     pub fn size(&self) -> (u32, u32) {
         self.size
@@ -164,7 +153,7 @@ impl Capture {
         let mut card = [0; 8];
         card[..4].copy_from_slice(&luid.LowPart.to_ne_bytes());
         card[4..].copy_from_slice(&luid.HighPart.to_ne_bytes());
-        crate::vulkan::Gpu::find(Some(card))
+        crate::vulkan::Gpu::find(card)
     }
 
     /// The picture for the encoder. It is always the newest one, so asking once is enough.
@@ -172,14 +161,6 @@ impl Capture {
         let handle = unsafe { self.copy.cast::<IDXGIResource>()?.GetSharedHandle()? };
         let turns = (self.rotation.0 - 1).max(0) as u32;
         crate::vulkan::Image::from_direct3d(gpu, handle.0 as isize, self.size.0, self.size.1, turns)
-    }
-
-    /// The last picture, once there was one.
-    pub fn picture(&self) -> Option<Grab> {
-        self.has_picture.then(|| Grab {
-            texture: self.copy.clone(),
-            rotation: self.rotation,
-        })
     }
 
     /// Waits for something to change. An error means the capture has to be made anew, for example because the

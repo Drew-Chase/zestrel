@@ -3,8 +3,9 @@
 use ash::vk;
 
 use super::convert::Converter;
-use super::memory::{Buffer, Commands};
-use super::{Encoder, Gpu, Image};
+use super::memory::{Buffer, Commands, layers};
+use super::present::Painter;
+use super::{Decoder, Encoder, Gpu, Image, Picture};
 use crate::{Area, Changes, VideoFormat};
 
 const WIDTH: u32 = 1920;
@@ -96,5 +97,94 @@ fn every_pixel_stays_sharp() {
             (f32::from(*brightness) - wanted).abs() < 1.1,
             "{x}, {y}: {brightness} instead of {wanted}"
         );
+    }
+}
+
+/// Soft colors, and a box that moves.
+fn soft_screen(step: u32) -> Vec<u8> {
+    let (left, top) = moved(step);
+    (0..HEIGHT)
+        .flat_map(|y| (0..WIDTH).map(move |x| (x, y)))
+        .flat_map(
+            |(x, y)| match (left..left + 90).contains(&x) && (top..top + 50).contains(&y) {
+                true => [40, 200, 90, 255],
+                false => [(x / 8) as u8, (y / 5) as u8, 200 - (x / 12) as u8, 255],
+            },
+        )
+        .collect()
+}
+
+/// Draws a picture like a window would, and returns its pixels.
+fn paint(gpu: &Gpu, painter: &Painter, picture: &Picture) -> Vec<u8> {
+    let target = Image::new(
+        gpu,
+        vk::ImageCreateInfo::default()
+            .format(vk::Format::B8G8R8A8_UNORM)
+            .extent(vk::Extent3D {
+                width: WIDTH,
+                height: HEIGHT,
+                depth: 1,
+            })
+            .array_layers(1)
+            .usage(vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC),
+    )
+    .unwrap();
+    let length = (WIDTH * HEIGHT * 4) as usize;
+    let result = Buffer::new(gpu, length as u64, vk::BufferUsageFlags::TRANSFER_DST, None).unwrap();
+    let commands = Commands::new(gpu, gpu.compute.family).unwrap();
+    commands
+        .record(|device, commands| {
+            let source = vk::ImageLayout::TRANSFER_SRC_OPTIMAL;
+            painter.record(commands, picture, (target.handle, target.views[0], target.size), source);
+            let copy = [vk::BufferImageCopy::default()
+                .image_subresource(layers(vk::ImageAspectFlags::COLOR))
+                .image_extent(target.size.into())];
+            unsafe { device.cmd_copy_image_to_buffer(commands, target.handle, source, result.handle, &copy) };
+        })
+        .unwrap();
+    let list = [vk::CommandBufferSubmitInfo::default().command_buffer(commands.buffer)];
+    let work = vk::SubmitInfo2::default().command_buffer_infos(&list);
+    gpu.submit(&gpu.compute, &work, commands.done).unwrap();
+    commands.wait().unwrap();
+    result.read(0, length).unwrap().to_vec()
+}
+
+#[test]
+fn what_is_shown_looks_like_the_screen() {
+    let Some(gpu) = card() else { return };
+    let format = VideoFormat::fitting(WIDTH, HEIGHT, 60);
+    let decoders = [Decoder::new(&gpu, format), Decoder::with_separate(&gpu, format)];
+    let Ok(painter) = Painter::new(&gpu, vk::Format::B8G8R8A8_UNORM) else {
+        panic!("the graphics card can't draw");
+    };
+    for decoder in decoders {
+        let mut decoder = decoder.unwrap();
+        let mut encoder = Encoder::new(&gpu, format, 100_000_000).unwrap();
+        for step in 0..12 {
+            let pixels = soft_screen(step);
+            let picture = Image::from_pixels(&gpu, WIDTH, HEIGHT, &pixels).unwrap();
+            let data = encoder.encode(&picture, &changes(step), step == 7).unwrap();
+            let shown = paint(&gpu, &painter, &decoder.decode(&data).unwrap());
+            let differences = pixels.iter().zip(&shown).map(|(one, other)| one.abs_diff(*other));
+            let average = differences.map(f64::from).sum::<f64>() / pixels.len() as f64;
+            assert!(average < 1.5, "picture {step} differs by {average} on average");
+            // The middle of the box, which has to be where it is now.
+            let (left, top) = moved(step);
+            let middle = (((top + 25) * WIDTH + left + 45) * 4) as usize;
+            for color in 0..3 {
+                assert!(
+                    shown[middle + color].abs_diff(pixels[middle + color]) < 6,
+                    "picture {step}"
+                );
+            }
+        }
+        // A lost picture is noticed, and a keyframe repairs it.
+        let picture = Image::from_pixels(&gpu, WIDTH, HEIGHT, &soft_screen(0)).unwrap();
+        let everything = Changes::everything(WIDTH, HEIGHT);
+        encoder.encode(&picture, &everything, false).unwrap();
+        let late = encoder.encode(&picture, &everything, false).unwrap();
+        assert!(decoder.decode(&late).is_err());
+        let repair = encoder.encode(&picture, &everything, true).unwrap();
+        decoder.decode(&repair).unwrap();
     }
 }

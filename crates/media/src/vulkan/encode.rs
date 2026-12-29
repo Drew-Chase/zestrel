@@ -9,7 +9,7 @@ use ash::vk::native::*;
 use super::NV12;
 use super::convert::Converter;
 use super::gpu::{Gpu, check};
-use super::memory::{Buffer, Commands, Image, allocate_on_card, change_layout, whole};
+use super::memory::{Buffer, Commands, Image, bind_session_memory, change_layout, whole};
 use crate::{Changes, VideoFormat};
 
 /// One picture to refer to, and one being written.
@@ -116,7 +116,7 @@ impl Encoder {
             );
 
             let settings = vk::VideoSessionCreateInfoKHR::default()
-                .queue_family_index(gpu.encode.family)
+                .queue_family_index(gpu.encode()?.family)
                 .video_profile(profile)
                 .picture_format(NV12)
                 .reference_picture_format(NV12)
@@ -132,7 +132,7 @@ impl Encoder {
                 null(),
                 &mut session,
             ))?;
-            let memories = bind_memory(gpu, session)?;
+            let memories = bind_session_memory(gpu, session)?;
             let parameters = create_parameters(gpu, session, size, coded, format.fps)?;
             let header = read_header(gpu, parameters)?;
 
@@ -189,7 +189,7 @@ impl Encoder {
                 output,
                 converter: Converter::new(gpu, coded, size)?,
                 converting: Commands::new(gpu, gpu.compute.family)?,
-                encoding: Commands::new(gpu, gpu.encode.family)?,
+                encoding: Commands::new(gpu, gpu.encode()?.family)?,
                 number: 0,
                 keyframes: 0,
                 has_reference: false,
@@ -256,7 +256,7 @@ impl Encoder {
             )?;
         }
         gpu.submit(
-            &gpu.encode,
+            gpu.encode()?,
             &vk::SubmitInfo2::default()
                 .command_buffer_infos(&encoding)
                 .wait_semaphore_infos(if converts { &ready } else { &[] }),
@@ -455,36 +455,6 @@ impl Drop for Encoder {
                 device.free_memory(*memory, None);
             }
         }
-    }
-}
-
-unsafe fn bind_memory(gpu: &Gpu, session: vk::VideoSessionKHR) -> Result<Vec<vk::DeviceMemory>> {
-    let (device, video) = (gpu.device.handle(), gpu.video.fp());
-    unsafe {
-        let mut count = 0;
-        let ask = video.get_video_session_memory_requirements_khr;
-        check(ask(device, session, &mut count, std::ptr::null_mut()))?;
-        let mut needs = vec![vk::VideoSessionMemoryRequirementsKHR::default(); count as usize];
-        check(ask(device, session, &mut count, needs.as_mut_ptr()))?;
-        let mut memories = Vec::new();
-        let mut binds = Vec::new();
-        for need in &needs {
-            let memory = allocate_on_card(gpu, need.memory_requirements)?;
-            memories.push(memory);
-            binds.push(
-                vk::BindVideoSessionMemoryInfoKHR::default()
-                    .memory_bind_index(need.memory_bind_index)
-                    .memory(memory)
-                    .memory_size(need.memory_requirements.size),
-            );
-        }
-        check((video.bind_video_session_memory_khr)(
-            device,
-            session,
-            binds.len() as u32,
-            binds.as_ptr(),
-        ))?;
-        Ok(memories)
     }
 }
 

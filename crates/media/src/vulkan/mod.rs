@@ -1,15 +1,20 @@
 //! Talks to NVIDIA, AMD and Intel graphics cards directly, with the same code on Windows and Linux.
 
 mod convert;
+mod decode;
 mod encode;
 mod gpu;
+mod h264;
 mod memory;
+mod present;
 #[cfg(test)]
 mod tests;
 
+pub use decode::{Decoder, Picture};
 pub use encode::Encoder;
 pub use gpu::Gpu;
 pub use memory::Image;
+pub use present::Presenter;
 
 use ash::vk;
 

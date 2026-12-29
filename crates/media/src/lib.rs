@@ -1,9 +1,11 @@
 //! Captures, encodes, decodes and shows the screen. Frames stay on the GPU all the way.
-//! Only Windows so far.
+//! Encoding, decoding and drawing go through Vulkan on Windows and Linux. Capturing works on Windows so far.
 
 mod changes;
 #[cfg(not(target_os = "macos"))]
-pub mod vulkan;
+mod vulkan;
+#[cfg(not(target_os = "macos"))]
+pub use vulkan::{Decoder, Encoder, Gpu, Image, Picture, Presenter};
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]

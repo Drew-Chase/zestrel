@@ -3,7 +3,8 @@
 use anyhow::{Context, Result};
 use ash::vk;
 
-use super::gpu::Gpu;
+use super::NV12;
+use super::gpu::{Gpu, check};
 
 pub struct Image {
     gpu: Gpu,
@@ -11,6 +12,8 @@ pub struct Image {
     memory: vk::DeviceMemory,
     /// One for each layer.
     pub(super) views: Vec<vk::ImageView>,
+    /// Brightness and color of each layer, if shaders may read this video.
+    pub(super) planes: Vec<[vk::ImageView; 2]>,
     pub(super) size: vk::Extent2D,
     /// How many quarters it has to be turned clockwise.
     pub(super) turns: u32,
@@ -34,9 +37,35 @@ unsafe fn allocate(
     Ok(unsafe { gpu.device.allocate_memory(&request, None)? })
 }
 
-/// Memory for a video session, which is neither a picture nor a buffer.
-pub(super) unsafe fn allocate_on_card(gpu: &Gpu, needs: vk::MemoryRequirements) -> Result<vk::DeviceMemory> {
-    unsafe { allocate(gpu, needs, vk::MemoryPropertyFlags::empty()) }
+/// Gives a video session the memory it asks for. Whoever destroys the session has to free it.
+pub(super) unsafe fn bind_session_memory(gpu: &Gpu, session: vk::VideoSessionKHR) -> Result<Vec<vk::DeviceMemory>> {
+    let (device, video) = (gpu.device.handle(), gpu.video.fp());
+    unsafe {
+        let mut count = 0;
+        let ask = video.get_video_session_memory_requirements_khr;
+        check(ask(device, session, &mut count, std::ptr::null_mut()))?;
+        let mut needs = vec![vk::VideoSessionMemoryRequirementsKHR::default(); count as usize];
+        check(ask(device, session, &mut count, needs.as_mut_ptr()))?;
+        let mut memories = Vec::new();
+        let mut binds = Vec::new();
+        for need in &needs {
+            let memory = allocate(gpu, need.memory_requirements, vk::MemoryPropertyFlags::empty())?;
+            memories.push(memory);
+            binds.push(
+                vk::BindVideoSessionMemoryInfoKHR::default()
+                    .memory_bind_index(need.memory_bind_index)
+                    .memory(memory)
+                    .memory_size(need.memory_requirements.size),
+            );
+        }
+        check((video.bind_video_session_memory_khr)(
+            device,
+            session,
+            binds.len() as u32,
+            binds.as_ptr(),
+        ))?;
+        Ok(memories)
+    }
 }
 
 impl Image {
@@ -70,6 +99,7 @@ impl Image {
                 gpu: gpu.clone(),
                 memory: vk::DeviceMemory::null(),
                 views: Vec::new(),
+                planes: Vec::new(),
                 size: vk::Extent2D {
                     width: settings.extent.width,
                     height: settings.extent.height,
@@ -79,14 +109,39 @@ impl Image {
             let needs = gpu.device.get_image_memory_requirements(image.handle);
             image.memory = memory(needs, image.handle)?;
             gpu.device.bind_image_memory(image.handle, image.memory, 0)?;
-            for layer in 0..settings.array_layers {
+            let sampled = vk::ImageUsageFlags::SAMPLED;
+            let is_video = settings.format == NV12;
+            let view = |layer, format, aspect, usage| {
+                let mut only = vk::ImageViewUsageCreateInfo::default().usage(usage);
                 let view = vk::ImageViewCreateInfo::default()
                     .image(image.handle)
                     .view_type(vk::ImageViewType::TYPE_2D)
-                    .format(settings.format)
-                    .subresource_range(whole(layer, 1));
-                image.views.push(gpu.device.create_image_view(&view, None)?);
+                    .format(format)
+                    .subresource_range(vk::ImageSubresourceRange {
+                        aspect_mask: aspect,
+                        ..whole(layer, 1)
+                    })
+                    .push_next(&mut only);
+                gpu.device.create_image_view(&view, None)
+            };
+            let (mut views, mut planes) = (Vec::new(), Vec::new());
+            for layer in 0..settings.array_layers {
+                // Shaders read both planes of a video on their own.
+                let usage = if is_video {
+                    settings.usage & !sampled
+                } else {
+                    settings.usage
+                };
+                views.push(view(layer, settings.format, vk::ImageAspectFlags::COLOR, usage)?);
+                if is_video && settings.usage.contains(sampled) {
+                    let (brightness, color) = (vk::ImageAspectFlags::PLANE_0, vk::ImageAspectFlags::PLANE_1);
+                    planes.push([
+                        view(layer, vk::Format::R8_UNORM, brightness, sampled)?,
+                        view(layer, vk::Format::R8G8_UNORM, color, sampled)?,
+                    ]);
+                }
             }
+            (image.views, image.planes) = (views, planes);
             Ok(image)
         }
     }
@@ -182,7 +237,7 @@ impl Image {
 impl Drop for Image {
     fn drop(&mut self) {
         unsafe {
-            for view in &self.views {
+            for view in self.views.iter().chain(self.planes.iter().flatten()) {
                 self.gpu.device.destroy_image_view(*view, None);
             }
             self.gpu.device.destroy_image(self.handle, None);
@@ -257,6 +312,13 @@ impl Buffer {
     pub fn write(&self, data: &[u8]) {
         assert!(data.len() as u64 <= self.size && !self.start.is_null());
         unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), self.start, data.len()) };
+    }
+
+    pub fn write_at(&self, at: usize, data: &[u8]) -> Result<()> {
+        let end = at.checked_add(data.len()).context("too much data")?;
+        anyhow::ensure!(end as u64 <= self.size && !self.start.is_null(), "too much data");
+        unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), self.start.add(at), data.len()) };
+        Ok(())
     }
 
     /// Only after the graphics card finished writing.

@@ -17,15 +17,18 @@ pub struct Inner {
     pub(super) device: ash::Device,
     pub(super) video: khr::video_queue::Device,
     pub(super) encoding: khr::video_encode_queue::Device,
+    pub(super) decoding: khr::video_decode_queue::Device,
+    pub(super) swapchain: khr::swapchain::Device,
     pub(super) video_instance: khr::video_queue::Instance,
     pub(super) physical: vk::PhysicalDevice,
     pub(super) memory: vk::PhysicalDeviceMemoryProperties,
-    /// For shaders.
+    /// For shaders, and for drawing.
     pub(super) compute: Queue,
-    pub(super) encode: Queue,
+    encode: Option<Queue>,
+    decode: Option<Queue>,
     pub(super) name: String,
-    instance: ash::Instance,
-    _entry: ash::Entry,
+    pub(super) instance: ash::Instance,
+    pub(super) entry: ash::Entry,
 }
 
 impl std::ops::Deref for Gpu {
@@ -36,27 +39,60 @@ impl std::ops::Deref for Gpu {
     }
 }
 
-const EXTENSIONS: &[&CStr] = &[
+const NEEDED: &[&CStr] = &[
     khr::video_queue::NAME,
-    khr::video_encode_queue::NAME,
-    khr::video_encode_h264::NAME,
+    khr::swapchain::NAME,
     #[cfg(windows)]
     khr::external_memory_win32::NAME,
 ];
 
+const ENCODING: &[&CStr] = &[khr::video_encode_queue::NAME, khr::video_encode_h264::NAME];
+const DECODING: &[&CStr] = &[khr::video_decode_queue::NAME, khr::video_decode_h264::NAME];
+
+/// For showing pictures in windows. Each system has some of these.
+const WINDOWS: &[&CStr] = &[
+    khr::surface::NAME,
+    khr::win32_surface::NAME,
+    khr::xlib_surface::NAME,
+    khr::xcb_surface::NAME,
+    khr::wayland_surface::NAME,
+];
+
+/// What a graphics card has to be able to do.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Task {
+    Encode,
+    Decode,
+}
+
 impl Gpu {
     /// The first graphics card that can encode H.264.
     pub fn new() -> Result<Self> {
-        Self::find(None)
+        Self::with(Task::Encode, None)
+    }
+
+    /// The first graphics card that can decode H.264.
+    pub fn for_showing() -> Result<Self> {
+        Self::with(Task::Decode, None)
     }
 
     /// `card` is the number Windows gives the card that shows a monitor.
-    pub(crate) fn find(card: Option<[u8; 8]>) -> Result<Self> {
+    #[cfg(windows)]
+    pub(crate) fn find(card: [u8; 8]) -> Result<Self> {
+        Self::with(Task::Encode, Some(card))
+    }
+
+    fn with(task: Task, card: Option<[u8; 8]>) -> Result<Self> {
         unsafe {
             let entry = ash::Entry::load().context("this computer has no Vulkan driver")?;
             let about = vk::ApplicationInfo::default().api_version(vk::API_VERSION_1_3);
-            let instance = entry.create_instance(&vk::InstanceCreateInfo::default().application_info(&about), None)?;
-            match Self::open(&entry, &instance, card) {
+            let extensions = entry.enumerate_instance_extension_properties(None)?;
+            let windows = names(&extensions, WINDOWS);
+            let settings = vk::InstanceCreateInfo::default()
+                .application_info(&about)
+                .enabled_extension_names(&windows);
+            let instance = entry.create_instance(&settings, None)?;
+            match Self::open(&entry, &instance, task, card) {
                 Ok(inner) => Ok(Self(Arc::new(inner))),
                 Err(error) => {
                     instance.destroy_instance(None);
@@ -66,7 +102,7 @@ impl Gpu {
         }
     }
 
-    unsafe fn open(entry: &ash::Entry, instance: &ash::Instance, card: Option<[u8; 8]>) -> Result<Inner> {
+    unsafe fn open(entry: &ash::Entry, instance: &ash::Instance, task: Task, card: Option<[u8; 8]>) -> Result<Inner> {
         unsafe {
             for physical in instance.enumerate_physical_devices()? {
                 let properties = instance.get_physical_device_properties(physical);
@@ -75,12 +111,8 @@ impl Gpu {
                 instance.get_physical_device_properties2(physical, &mut details);
                 let is_wanted = card.is_none_or(|card| identity.device_luid_valid != 0 && identity.device_luid == card);
                 let extensions = instance.enumerate_device_extension_properties(physical)?;
-                let has = |name| {
-                    extensions
-                        .iter()
-                        .any(|extension| extension.extension_name_as_c_str() == Ok(name))
-                };
-                if !is_wanted || properties.api_version < vk::API_VERSION_1_3 || !EXTENSIONS.iter().copied().all(has) {
+                let has = |wanted: &[&CStr]| names(&extensions, wanted).len() == wanted.len();
+                if !is_wanted || properties.api_version < vk::API_VERSION_1_3 || !has(NEEDED) {
                     continue;
                 }
                 let families = queue_families(instance, physical);
@@ -88,16 +120,22 @@ impl Gpu {
                     let place = families.iter().position(|(flags, codecs)| wanted(*flags, *codecs));
                     place.map(|place| place as u32)
                 };
-                let (Some(compute), Some(encode)) = (
-                    find(&|flags, _| flags.contains(vk::QueueFlags::COMPUTE)),
-                    find(&|_, codecs| codecs.contains(vk::VideoCodecOperationFlagsKHR::ENCODE_H264)),
-                ) else {
+                let drawing = vk::QueueFlags::COMPUTE | vk::QueueFlags::GRAPHICS;
+                let Some(compute) = find(&|flags, _| flags.contains(drawing)) else {
                     continue;
                 };
+                let video = |codec| find(&move |_, codecs| codecs.contains(codec));
+                let encode = video(vk::VideoCodecOperationFlagsKHR::ENCODE_H264).filter(|_| has(ENCODING));
+                let decode = video(vk::VideoCodecOperationFlagsKHR::DECODE_H264).filter(|_| has(DECODING));
+                let needed = match task {
+                    Task::Encode => encode,
+                    Task::Decode => decode,
+                };
+                if needed.is_none() {
+                    continue;
+                }
                 let priorities = [1.];
-                let mut queues = vec![compute, encode];
-                queues.dedup();
-                let queues: Vec<_> = queues
+                let queues: Vec<_> = different([Some(compute), encode, decode])
                     .into_iter()
                     .map(|family| {
                         vk::DeviceQueueCreateInfo::default()
@@ -105,8 +143,18 @@ impl Gpu {
                             .queue_priorities(&priorities)
                     })
                     .collect();
-                let names: Vec<_> = EXTENSIONS.iter().map(|name| name.as_ptr()).collect();
-                let mut features = vk::PhysicalDeviceVulkan13Features::default().synchronization2(true);
+                let names = [NEEDED, ENCODING, DECODING]
+                    .map(|wanted| {
+                        if has(wanted) {
+                            names(&extensions, wanted)
+                        } else {
+                            Vec::new()
+                        }
+                    })
+                    .concat();
+                let mut features = vk::PhysicalDeviceVulkan13Features::default()
+                    .synchronization2(true)
+                    .dynamic_rendering(true);
                 let settings = vk::DeviceCreateInfo::default()
                     .queue_create_infos(&queues)
                     .enabled_extension_names(&names)
@@ -119,30 +167,43 @@ impl Gpu {
                 return Ok(Inner {
                     video: khr::video_queue::Device::new(instance, &device),
                     encoding: khr::video_encode_queue::Device::new(instance, &device),
+                    decoding: khr::video_decode_queue::Device::new(instance, &device),
+                    swapchain: khr::swapchain::Device::new(instance, &device),
                     video_instance: khr::video_queue::Instance::new(entry, instance),
                     physical,
                     memory: instance.get_physical_device_memory_properties(physical),
                     compute: queue(compute),
-                    encode: queue(encode),
+                    encode: encode.map(queue),
+                    decode: decode.map(queue),
                     name: properties.device_name_as_c_str()?.to_string_lossy().into_owned(),
                     device,
                     instance: instance.clone(),
-                    _entry: entry.clone(),
+                    entry: entry.clone(),
                 });
             }
         }
-        bail!("no graphics card here can encode video through Vulkan")
+        match task {
+            Task::Encode => bail!("no graphics card here can encode video through Vulkan"),
+            Task::Decode => bail!("no graphics card here can decode video through Vulkan"),
+        }
     }
 
     pub fn name(&self) -> &str {
         &self.name
     }
 
-    /// Both queues, for pictures that go from one to the other.
+    pub(super) fn encode(&self) -> Result<&Queue> {
+        self.encode.as_ref().context("this graphics card can't encode video")
+    }
+
+    pub(super) fn decode(&self) -> Result<&Queue> {
+        self.decode.as_ref().context("this graphics card can't decode video")
+    }
+
+    /// All queues, for pictures that go from one to the other.
     pub(super) fn families(&self) -> Vec<u32> {
-        let mut families = vec![self.compute.family, self.encode.family];
-        families.dedup();
-        families
+        let family = |queue: &Option<Queue>| queue.as_ref().map(|queue| queue.family);
+        different([Some(self.compute.family), family(&self.encode), family(&self.decode)])
     }
 
     pub(super) fn submit(&self, queue: &Queue, work: &vk::SubmitInfo2, done: vk::Fence) -> Result<()> {
@@ -150,6 +211,21 @@ impl Gpu {
         let handle = queue.handle.lock().unwrap_or_else(PoisonError::into_inner);
         unsafe { self.device.queue_submit2(*handle, std::slice::from_ref(work), done)? };
         Ok(())
+    }
+
+    pub(super) fn present(
+        &self,
+        swapchain: vk::SwapchainKHR,
+        index: u32,
+        drawn: vk::Semaphore,
+    ) -> ash::prelude::VkResult<bool> {
+        let (swapchains, indices, drawn) = ([swapchain], [index], [drawn]);
+        let settings = vk::PresentInfoKHR::default()
+            .wait_semaphores(&drawn)
+            .swapchains(&swapchains)
+            .image_indices(&indices);
+        let handle = self.compute.handle.lock().unwrap_or_else(PoisonError::into_inner);
+        unsafe { self.swapchain.queue_present(*handle, &settings) }
     }
 }
 
@@ -161,6 +237,24 @@ impl Drop for Inner {
             self.instance.destroy_instance(None);
         }
     }
+}
+
+/// Those of the wanted extensions that exist.
+fn names(existing: &[vk::ExtensionProperties], wanted: &[&CStr]) -> Vec<*const std::ffi::c_char> {
+    let exists = |name: &&&CStr| {
+        existing
+            .iter()
+            .any(|extension| extension.extension_name_as_c_str() == Ok(**name))
+    };
+    wanted.iter().filter(exists).map(|name| name.as_ptr()).collect()
+}
+
+/// One queue may do several jobs.
+fn different(families: [Option<u32>; 3]) -> Vec<u32> {
+    let mut families: Vec<_> = families.into_iter().flatten().collect();
+    families.sort_unstable();
+    families.dedup();
+    families
 }
 
 unsafe fn queue_families(
