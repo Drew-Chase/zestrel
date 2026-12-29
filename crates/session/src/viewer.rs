@@ -1,7 +1,7 @@
 //! Watches and controls another computer.
 
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, OnceLock, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -27,6 +27,14 @@ pub trait Show {
     /// `is_late` means that a newer picture waits already, so showing this one is not worth it. After an error only
     /// a keyframe helps.
     fn show(&mut self, frame: &Frame, is_late: bool) -> Result<()>;
+
+    /// Draws the last picture again, because the window changed.
+    fn again(&mut self) {}
+}
+
+enum Work {
+    Show(Frame),
+    Again,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,7 +71,8 @@ pub struct Visit {
     wishes: queue::UnboundedSender<ToHost>,
     input: queue::UnboundedSender<Input>,
     task: JoinHandle<()>,
-    connection: Arc<std::sync::OnceLock<Connection>>,
+    connection: Arc<OnceLock<Connection>>,
+    work: mpsc::SyncSender<Work>,
 }
 
 impl Visit {
@@ -76,18 +85,20 @@ impl Visit {
     ) -> Self {
         let (wishes, to_ask) = queue::unbounded_channel();
         let (input, to_do) = queue::unbounded_channel();
-        let connection = Arc::<std::sync::OnceLock<Connection>>::default();
+        let (work, waiting) = mpsc::sync_channel(MOST_WAITING);
+        let work_for_visit = work.clone();
+        let connection = Arc::<OnceLock<Connection>>::default();
         let (asking, known) = (wishes.clone(), connection.clone());
         let task = tokio::spawn(async move {
             let ended = match network.connect(&route).await {
                 Ok(connection) => {
                     let _ = known.set(connection.clone());
-                    let work = Work {
+                    let watch = Watch {
                         connection,
                         events: events.clone(),
                         asking,
                     };
-                    work.run(open, to_ask, to_do).await
+                    watch.run(open, (work, waiting), to_ask, to_do).await
                 }
                 Err(error) => {
                     tracing::warn!("no way to that computer: {error:#}");
@@ -101,6 +112,7 @@ impl Visit {
             input,
             task,
             connection,
+            work: work_for_visit,
         }
     }
 
@@ -110,6 +122,12 @@ impl Visit {
 
     pub fn act(&self, input: Input) {
         let _ = self.input.send(input);
+    }
+
+    /// Draws the last picture again.
+    pub fn redraw(&self) {
+        // If there is no room, new pictures wait anyway.
+        let _ = self.work.try_send(Work::Again);
     }
 
     /// How long a packet takes there and back, and whether it goes through the relay.
@@ -128,24 +146,24 @@ impl Drop for Visit {
     }
 }
 
-struct Work {
+struct Watch {
     connection: Connection,
     events: queue::UnboundedSender<Event>,
     asking: queue::UnboundedSender<ToHost>,
 }
 
-impl Work {
+impl Watch {
     async fn run<S: Show>(
         self,
         open: impl FnOnce() -> Result<S> + Send + 'static,
+        (frames, waiting): (mpsc::SyncSender<Work>, mpsc::Receiver<Work>),
         to_ask: queue::UnboundedReceiver<ToHost>,
         to_do: queue::UnboundedReceiver<Input>,
     ) -> Ended {
         let connection = &self.connection;
-        let (frames, waiting) = mpsc::sync_channel::<Frame>(MOST_WAITING);
         let last_good = Arc::<AtomicU32>::default();
         let (good, asking) = (last_good.clone(), self.asking.clone());
-        // Ends with `frames`.
+        // Ends when the visit is dropped.
         let (failed, has_failed) = tokio::sync::oneshot::channel();
         let shown = thread::Builder::new().name("video".to_owned()).spawn(move || {
             if let Err(error) = show_all(open, &waiting, &good, &asking) {
@@ -236,29 +254,34 @@ async fn act(mut stream: SendStream, mut inputs: queue::UnboundedReceiver<Input>
     Ok(())
 }
 
-async fn watch(connection: &Connection, frames: mpsc::SyncSender<Frame>) -> Result<()> {
+async fn watch(connection: &Connection, frames: mpsc::SyncSender<Work>) -> Result<()> {
     let mut assembler = Assembler::default();
     loop {
         let packet = connection.read_datagram().await?;
         if let Some(frame) = assembler.add(packet) {
             // A missing one is noticed by the decoder, which then asks for a keyframe.
-            let _ = frames.try_send(frame);
+            let _ = frames.try_send(Work::Show(frame));
         }
     }
 }
 
 fn show_all<S: Show>(
     open: impl FnOnce() -> Result<S>,
-    waiting: &mpsc::Receiver<Frame>,
+    waiting: &mpsc::Receiver<Work>,
     last_good: &AtomicU32,
     asking: &queue::UnboundedSender<ToHost>,
 ) -> Result<()> {
     let mut show = open()?;
     let mut asked: Option<Instant> = None;
     let mut next = waiting.recv().ok();
-    while let Some(frame) = next.take() {
+    while let Some(work) = next.take() {
         let newer = waiting.try_recv().ok();
-        match show.show(&frame, newer.is_some()) {
+        let Work::Show(frame) = work else {
+            show.again();
+            next = newer.or_else(|| waiting.recv().ok());
+            continue;
+        };
+        match show.show(&frame, matches!(newer, Some(Work::Show(_)))) {
             Ok(()) => last_good.store(frame.header.id, Ordering::Relaxed),
             Err(error) => {
                 tracing::debug!("picture {} is unusable: {error:#}", frame.header.id);

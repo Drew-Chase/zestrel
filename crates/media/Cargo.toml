@@ -7,10 +7,18 @@ publish.workspace = true
 
 [dependencies]
 anyhow = "1"
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
 ash = "0.38"
 ash-window = "0.13"
 raw-window-handle = "0.6"
 tracing.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-foundation = "0.3"
+objc2-core-media = "0.3"
+objc2-core-video = "0.3"
+objc2-video-toolbox = "0.3"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [

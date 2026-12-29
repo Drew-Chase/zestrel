@@ -9,12 +9,14 @@ mod memory;
 mod present;
 #[cfg(test)]
 mod tests;
+mod to_memory;
 
 pub use decode::{Decoder, Picture};
 pub use encode::Encoder;
 pub use gpu::Gpu;
 pub use memory::Image;
 pub use present::Presenter;
+pub use to_memory::ToMemory;
 
 use ash::vk;
 

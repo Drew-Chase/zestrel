@@ -3,10 +3,9 @@
 use ash::vk;
 
 use super::convert::Converter;
-use super::memory::{Buffer, Commands, layers};
-use super::present::Painter;
-use super::{Decoder, Encoder, Gpu, Image, Picture};
-use crate::{Area, Changes, VideoFormat};
+use super::memory::{Buffer, Commands};
+use super::{Decoder, Encoder, Gpu, Image, ToMemory};
+use crate::{Area, Changes, VideoFormat, sample};
 
 const WIDTH: u32 = 1920;
 const HEIGHT: u32 = 1080;
@@ -114,49 +113,12 @@ fn soft_screen(step: u32) -> Vec<u8> {
         .collect()
 }
 
-/// Draws a picture like a window would, and returns its pixels.
-fn paint(gpu: &Gpu, painter: &Painter, picture: &Picture) -> Vec<u8> {
-    let target = Image::new(
-        gpu,
-        vk::ImageCreateInfo::default()
-            .format(vk::Format::B8G8R8A8_UNORM)
-            .extent(vk::Extent3D {
-                width: WIDTH,
-                height: HEIGHT,
-                depth: 1,
-            })
-            .array_layers(1)
-            .usage(vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC),
-    )
-    .unwrap();
-    let length = (WIDTH * HEIGHT * 4) as usize;
-    let result = Buffer::new(gpu, length as u64, vk::BufferUsageFlags::TRANSFER_DST, None).unwrap();
-    let commands = Commands::new(gpu, gpu.compute.family).unwrap();
-    commands
-        .record(|device, commands| {
-            let source = vk::ImageLayout::TRANSFER_SRC_OPTIMAL;
-            painter.record(commands, picture, (target.handle, target.views[0], target.size), source);
-            let copy = [vk::BufferImageCopy::default()
-                .image_subresource(layers(vk::ImageAspectFlags::COLOR))
-                .image_extent(target.size.into())];
-            unsafe { device.cmd_copy_image_to_buffer(commands, target.handle, source, result.handle, &copy) };
-        })
-        .unwrap();
-    let list = [vk::CommandBufferSubmitInfo::default().command_buffer(commands.buffer)];
-    let work = vk::SubmitInfo2::default().command_buffer_infos(&list);
-    gpu.submit(&gpu.compute, &work, commands.done).unwrap();
-    commands.wait().unwrap();
-    result.read(0, length).unwrap().to_vec()
-}
-
 #[test]
 fn what_is_shown_looks_like_the_screen() {
     let Some(gpu) = card() else { return };
     let format = VideoFormat::fitting(WIDTH, HEIGHT, 60);
     let decoders = [Decoder::new(&gpu, format), Decoder::with_separate(&gpu, format)];
-    let Ok(painter) = Painter::new(&gpu, vk::Format::B8G8R8A8_UNORM) else {
-        panic!("the graphics card can't draw");
-    };
+    let mut painter = ToMemory::new(&gpu).unwrap();
     for decoder in decoders {
         let mut decoder = decoder.unwrap();
         let mut encoder = Encoder::new(&gpu, format, 100_000_000).unwrap();
@@ -164,8 +126,8 @@ fn what_is_shown_looks_like_the_screen() {
             let pixels = soft_screen(step);
             let picture = Image::from_pixels(&gpu, WIDTH, HEIGHT, &pixels).unwrap();
             let data = encoder.encode(&picture, &changes(step), step == 7).unwrap();
-            let shown = paint(&gpu, &painter, &decoder.decode(&data).unwrap());
-            let differences = pixels.iter().zip(&shown).map(|(one, other)| one.abs_diff(*other));
+            let shown = painter.paint(&decoder.decode(&data).unwrap()).unwrap();
+            let differences = pixels.iter().zip(shown).map(|(one, other)| one.abs_diff(*other));
             let average = differences.map(f64::from).sum::<f64>() / pixels.len() as f64;
             assert!(average < 1.5, "picture {step} differs by {average} on average");
             // The middle of the box, which has to be where it is now.
@@ -187,4 +149,45 @@ fn what_is_shown_looks_like_the_screen() {
         let repair = encoder.encode(&picture, &everything, true).unwrap();
         decoder.decode(&repair).unwrap();
     }
+}
+
+#[test]
+fn the_sample_looks_right() {
+    let Some(gpu) = card() else { return };
+    let mut decoder = Decoder::new(&gpu, sample::FORMAT).unwrap();
+    let mut painter = ToMemory::new(&gpu).unwrap();
+    for (step, data) in (0..).zip(sample::pictures()) {
+        let picture = decoder.decode(data).unwrap();
+        let pixels = painter.paint(&picture).unwrap();
+        sample::check(step, |x, y| {
+            let at = ((y * sample::FORMAT.width + x) * 4) as usize;
+            [pixels[at], pixels[at + 1], pixels[at + 2]]
+        });
+    }
+}
+
+/// Only when the stream changes on purpose.
+#[test]
+#[ignore = "writes the sample anew"]
+fn write_sample() {
+    let gpu = card().unwrap();
+    let VideoFormat { width, height, .. } = sample::FORMAT;
+    let mut encoder = Encoder::new(&gpu, sample::FORMAT, 3_000_000).unwrap();
+    let mut file = Vec::new();
+    for step in 0..sample::COUNT {
+        let pixels: Vec<_> = (0..height)
+            .flat_map(|y| (0..width).map(move |x| (x, y)))
+            .flat_map(|(x, y)| {
+                let [blue, green, red] = sample::color(step, x, y);
+                [blue, green, red, 255]
+            })
+            .collect();
+        let picture = Image::from_pixels(&gpu, width, height, &pixels).unwrap();
+        let data = encoder
+            .encode(&picture, &Changes::everything(width, height), false)
+            .unwrap();
+        file.extend((data.len() as u32).to_be_bytes());
+        file.extend(data);
+    }
+    std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/src/sample.h264"), file).unwrap();
 }

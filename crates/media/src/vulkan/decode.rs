@@ -196,12 +196,18 @@ impl Decoder {
             self.reader.forget();
             self.last = None;
         }
-        let slot = result?;
+        result?;
+        self.last_picture().context("the picture is gone")
+    }
+
+    /// The newest picture once more, unless something went wrong since.
+    pub fn last_picture(&self) -> Option<Picture<'_>> {
+        let (slot, _) = self.last.as_ref()?;
         let shown = vk::Extent2D {
             width: self.format.width,
             height: self.format.height,
         };
-        Ok(match &self.separate {
+        Some(match &self.separate {
             Some(image) => Picture {
                 image,
                 layer: 0,
@@ -210,7 +216,7 @@ impl Decoder {
             },
             None => Picture {
                 image: &self.references,
-                layer: slot,
+                layer: *slot,
                 layout: vk::ImageLayout::VIDEO_DECODE_DPB_KHR,
                 shown,
             },
