@@ -52,3 +52,23 @@ to 5 seconds, so rare events are missing:
 - Two real computers, Wi-Fi, or a relay
 - AMD and Intel GPUs, Linux, HEVC, AV1, HDR
 - A file copy during a session
+
+# The real encoder, December 2026
+
+`just speed` measures `crates/media`, which talks to the graphics card through Vulkan. Same PC, 1920x1080, H.264. The
+window it opens and the encoder share one card, which two computers wouldn't:
+
+| Stage | p50 | p95 |
+|---|---|---|
+| Encode, including conversion | 2.2 to 2.4 ms | 3.2 to 3.3 ms |
+| Decode, until the card is done | 1.3 to 1.5 ms | 1.7 to 1.8 ms |
+| Draw and hand to the window | 0.3 ms | 0.5 ms |
+| **Together** | **4.0 to 4.1 ms** | **5.5 to 6.1 ms** |
+
+- **The card's clock decides the encoder's speed.** The same program took 1.1 ms and 2.4 ms within a minute. With little
+  to do, this laptop's card stays near 500 MHz and needs 2.4 ms. Encoding noise raises the clock, and takes 1.6 ms.
+  Compare versions side by side, never with older numbers.
+- Converting only changed areas gives exactly the same video as converting everything. It saved up to 0.4 ms, and nothing
+  measurable at times.
+- "Ultra low latency" is 1.4 ms slower than "low latency" on this card.
+- AMD, Intel and Linux are untested. So are cards that decode into separate pictures.

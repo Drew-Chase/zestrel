@@ -101,6 +101,11 @@ test crate="":
 [group("check")]
 ci: fmt-check lint db-up test
 
+[doc("Measures encoding, decoding and showing this screen, in ten seconds. --host only encodes")]
+[group("check")]
+speed *arguments:
+    cargo run --release -p zestrel_media --example speed -- {{arguments}}
+
 [doc("Measures capture-to-display latency on this PC, needs FFmpeg's development files in FFMPEG_DIR")]
 [group("check")]
 [windows]
