@@ -17,6 +17,8 @@ pub struct Image {
     pub(super) size: vk::Extent2D,
     /// How many quarters it has to be turned clockwise.
     pub(super) turns: u32,
+    /// How bright ordinary white is, if this picture counts light like HDR monitors do.
+    pub(super) white: Option<f32>,
 }
 
 // Only a handle. Whoever records work with it keeps the order.
@@ -105,6 +107,7 @@ impl Image {
                     height: settings.extent.height,
                 },
                 turns: 0,
+                white: None,
             };
             let needs = gpu.device.get_image_memory_requirements(image.handle);
             image.memory = memory(needs, image.handle)?;
@@ -147,12 +150,23 @@ impl Image {
     }
 
     /// Uses a texture that Direct3D shares, without copying it. The picture shows whatever Direct3D last drew there.
+    /// It has 16 bits per color if `white` is set.
     #[cfg(windows)]
-    pub(crate) fn from_direct3d(gpu: &Gpu, handle: isize, width: u32, height: u32, turns: u32) -> Result<Self> {
+    pub(crate) fn from_direct3d(
+        gpu: &Gpu,
+        handle: isize,
+        (width, height): (u32, u32),
+        turns: u32,
+        white: Option<f32>,
+    ) -> Result<Self> {
+        let format = match white {
+            Some(_) => vk::Format::R16G16B16A16_SFLOAT,
+            None => vk::Format::B8G8R8A8_UNORM,
+        };
         let kind = vk::ExternalMemoryHandleTypeFlags::D3D11_TEXTURE_KMT;
         let mut shared = vk::ExternalMemoryImageCreateInfo::default().handle_types(kind);
         let settings = vk::ImageCreateInfo::default()
-            .format(vk::Format::B8G8R8A8_UNORM)
+            .format(format)
             .extent(vk::Extent3D {
                 width,
                 height,
@@ -180,7 +194,7 @@ impl Image {
                 .push_next(&mut only);
             Ok(gpu.device.allocate_memory(&request, None)?)
         })?;
-        image.turns = turns;
+        (image.turns, image.white) = (turns, white);
         // Before anything is drawn, because this may forget the contents.
         image.prepare(|_, _| {})?;
         Ok(image)

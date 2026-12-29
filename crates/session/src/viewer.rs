@@ -124,6 +124,11 @@ impl Visit {
         let _ = self.input.send(input);
     }
 
+    /// For sending input from another thread.
+    pub fn sender(&self) -> Hands {
+        Hands(self.input.clone())
+    }
+
     /// Draws the last picture again.
     pub fn redraw(&self) {
         // If there is no room, new pictures wait anyway.
@@ -134,6 +139,15 @@ impl Visit {
     pub fn quality(&self) -> Option<(Duration, bool)> {
         let link = link(self.connection.get()?)?;
         Some((link.round_trip, link.is_relayed))
+    }
+}
+
+/// Acts on the other computer as long as the session lasts.
+pub struct Hands(queue::UnboundedSender<Input>);
+
+impl Hands {
+    pub fn act(&self, input: Input) {
+        let _ = self.0.send(input);
     }
 }
 
@@ -272,6 +286,7 @@ fn show_all<S: Show>(
     asking: &queue::UnboundedSender<ToHost>,
 ) -> Result<()> {
     let mut show = open()?;
+    let mut numbers = Numbers::new();
     let mut asked: Option<Instant> = None;
     let mut next = waiting.recv().ok();
     while let Some(work) = next.take() {
@@ -281,7 +296,10 @@ fn show_all<S: Show>(
             next = newer.or_else(|| waiting.recv().ok());
             continue;
         };
-        match show.show(&frame, matches!(newer, Some(Work::Show(_)))) {
+        let start = Instant::now();
+        let result = show.show(&frame, matches!(newer, Some(Work::Show(_))));
+        numbers.add(&frame, start.elapsed(), result.is_ok());
+        match result {
             Ok(()) => last_good.store(frame.header.id, Ordering::Relaxed),
             Err(error) => {
                 tracing::debug!("picture {} is unusable: {error:#}", frame.header.id);
@@ -294,6 +312,45 @@ fn show_all<S: Show>(
         next = newer.or_else(|| waiting.recv().ok());
     }
     Ok(())
+}
+
+/// Goes into the log every few seconds, for finding out why a session is slow.
+struct Numbers {
+    since: Instant,
+    pictures: u32,
+    unusable: u32,
+    bytes: usize,
+    slowest: Duration,
+}
+
+impl Numbers {
+    fn new() -> Self {
+        Self {
+            since: Instant::now(),
+            pictures: 0,
+            unusable: 0,
+            bytes: 0,
+            slowest: Duration::ZERO,
+        }
+    }
+
+    fn add(&mut self, frame: &Frame, time: Duration, is_good: bool) {
+        self.pictures += 1;
+        self.unusable += u32::from(!is_good);
+        self.bytes += frame.data.len();
+        self.slowest = self.slowest.max(time);
+        let seconds = self.since.elapsed().as_secs_f64();
+        if seconds > 5. {
+            tracing::debug!(
+                "{} pictures in {seconds:.1} s, {} unusable, {:.1} Mbit/s, {:.1} ms to show the slowest",
+                self.pictures,
+                self.unusable,
+                self.bytes as f64 * 8. / seconds / 1e6,
+                self.slowest.as_secs_f64() * 1000.,
+            );
+            *self = Self::new();
+        }
+    }
 }
 
 fn why(connection: &Connection) -> Ended {

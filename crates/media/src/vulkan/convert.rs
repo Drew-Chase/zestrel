@@ -148,7 +148,8 @@ impl Converter {
     fn draw(&self, commands: vk::CommandBuffer, from: &Image, parts: &[Area]) {
         let device = &self.gpu.device;
         let vk::Extent2D { width, height } = self.size;
-        let numbers = [width, height, from.turns, self.shown.width, self.shown.height];
+        let white = from.white.unwrap_or(0.).to_bits();
+        let numbers = [width, height, from.turns, self.shown.width, self.shown.height, white];
         self.numbers.write(&numbers.map(u32::to_ne_bytes).concat());
         unsafe {
             let picture = [vk::DescriptorImageInfo::default()

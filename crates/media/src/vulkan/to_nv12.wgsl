@@ -9,6 +9,8 @@ struct Size {
     // The part that is shown. The rest only fills up the encoder's blocks and repeats the edge.
     shown_width: u32,
     shown_height: u32,
+    // How bright ordinary white is in a picture from an HDR monitor, which counts light. 0 for all others.
+    white: f32,
 }
 
 @group(0) @binding(0) var picture: texture_2d<f32>;
@@ -24,7 +26,14 @@ fn color_at(x: f32, y: f32) -> vec3<f32> {
         case 3u: { place = vec2(1.0 - place.y, place.x); }
         default: {}
     }
-    return textureSampleLevel(picture, smooth_sampler, place, 0.0).rgb;
+    let color = textureSampleLevel(picture, smooth_sampler, place, 0.0).rgb;
+    if size.white == 0.0 {
+        return color;
+    }
+    // What is brighter than white becomes white.
+    let light = clamp(color / size.white, vec3(0.0), vec3(1.0));
+    let bright = 1.055 * pow(light, vec3(1.0 / 2.4)) - 0.055;
+    return select(bright, light * 12.92, light <= vec3(0.0031308));
 }
 
 fn brightness(color: vec3<f32>) -> u32 {

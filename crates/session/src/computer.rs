@@ -29,6 +29,9 @@ const RETRY_AFTER: Duration = Duration::from_millis(250);
 /// Video that waits to be sent. More is late when it arrives.
 const LONGEST_QUEUE: f64 = 0.04;
 
+/// Marks input that came from another computer, so it isn't sent back there.
+pub const INJECTED: usize = 0x5A45_5354;
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Place {
     left: i32,
@@ -254,8 +257,11 @@ impl Showing {
             height: format.height as u16,
             fps: format.fps as u16,
         };
-        send_frame(connection, header, &data, extra)?;
         self.next_frame += 1;
+        // Happens when the route changes at this moment. The viewer notices the gap, like for any lost picture.
+        if let Err(error) = send_frame(connection, header, &data, extra) {
+            tracing::debug!("a picture wasn't sent: {error:#}");
+        }
         Ok(true)
     }
 
@@ -313,7 +319,7 @@ fn cursor() -> Cursor {
 /// Turns a place on a monitor into one that Windows understands, which counts across all monitors.
 fn across(place: Place, all: Place, x: u16, y: u16) -> (i32, i32) {
     let along = |at: u16, start: i32, length: u32, all_start: i32, all_length: u32| {
-        let pixel = i64::from(start) + i64::from(at) * i64::from(length.max(1) - 1) / 65535;
+        let pixel = i64::from(start) + i64::from(at) * i64::from(length) / 65536;
         let all_length = i64::from(all_length.max(1));
         // Rounded up, because Windows rounds down.
         let result = ((pixel - i64::from(all_start)) * 65536 + all_length - 1) / all_length;
@@ -369,6 +375,7 @@ fn mouse(flags: MOUSE_EVENT_FLAGS, dx: i32, dy: i32, data: i32) {
                 dy,
                 mouseData: data as u32,
                 dwFlags: flags,
+                dwExtraInfo: INJECTED,
                 ..Default::default()
             },
         },
@@ -398,6 +405,7 @@ fn press_key(key: u16, is_down: bool) {
                 wVk: code,
                 wScan: scan,
                 dwFlags: flags,
+                dwExtraInfo: INJECTED,
                 ..Default::default()
             },
         },
@@ -433,7 +441,7 @@ mod tests {
         let pixel = |(x, y): (i32, i32)| (((x * 3200) >> 16) - 1280, (y * 1080) >> 16);
         assert_eq!(pixel(across(second, all, 0, 0)), (-1280, 40));
         assert_eq!(pixel(across(second, all, 65535, 65535)), (-1, 1063));
-        assert_eq!(pixel(across(second, all, 32768, 32768)), (-641, 551));
+        assert_eq!(pixel(across(second, all, 32768, 32768)), (-640, 552));
         across(Place::default(), Place::default(), 9, 9);
     }
 }

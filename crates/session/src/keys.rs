@@ -52,6 +52,11 @@ const KEYS: &[Key] = &[
 /// What shift makes of a key on an American keyboard, for systems that only report that.
 const SHIFTED: &str = "!1@2#3$4%5^6&7*8(9)0_-+={[}]|\\:;\"'~`<,>.?/";
 
+/// Louder, softer and mute belong to the speakers in front of the user.
+pub fn is_volume(key: u16) -> bool {
+    (0x7F..=0x81).contains(&key)
+}
+
 /// From what Windows reports about a pressed key. `None` for keys that don't exist, such as the control key that
 /// Windows makes up for AltGr.
 pub fn from_windows(scan: u32, is_extended: bool) -> Option<u16> {

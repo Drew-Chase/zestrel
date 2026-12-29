@@ -8,7 +8,7 @@ pub mod keys;
 mod viewer;
 
 #[cfg(windows)]
-pub use computer::ThisComputer;
+pub use computer::{INJECTED, ThisComputer};
 pub use guests::Guest;
 pub use host::{Desk, Host, Stage, Wish};
-pub use viewer::{Ended, Event, Show, Visit};
+pub use viewer::{Ended, Event, Hands, Show, Visit};

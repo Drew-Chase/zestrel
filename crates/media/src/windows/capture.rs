@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+use windows::Win32::Devices::Display::*;
 use windows::Win32::Foundation::{POINT, RECT};
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
@@ -27,6 +28,62 @@ pub struct Display {
 impl Display {
     pub fn is_main(&self) -> bool {
         (self.left, self.top) == (0, 0)
+    }
+
+    /// How bright ordinary white is, if this monitor is in HDR mode. There, 1 means 80 nits.
+    fn white(&self) -> Option<f32> {
+        let description = unsafe { self.output.cast::<IDXGIOutput6>().ok()?.GetDesc1().ok()? };
+        let is_hdr = description.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+        is_hdr.then(|| white_of(&self.name).filter(|white| *white > 0.).unwrap_or(1.))
+    }
+}
+
+/// The brightness that Windows' settings give ordinary windows on an HDR monitor.
+fn white_of(name: &str) -> Option<f32> {
+    let (mut paths, mut modes) = (0, 0);
+    unsafe {
+        GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut paths, &mut modes)
+            .ok()
+            .ok()?;
+        let mut path_list = vec![DISPLAYCONFIG_PATH_INFO::default(); paths as usize];
+        let mut mode_list = vec![DISPLAYCONFIG_MODE_INFO::default(); modes as usize];
+        QueryDisplayConfig(
+            QDC_ONLY_ACTIVE_PATHS,
+            &mut paths,
+            path_list.as_mut_ptr(),
+            &mut modes,
+            mode_list.as_mut_ptr(),
+            None,
+        )
+        .ok()
+        .ok()?;
+        path_list.iter().take(paths as usize).find_map(|path| {
+            let mut source = DISPLAYCONFIG_SOURCE_DEVICE_NAME {
+                header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                    r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+                    size: size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32,
+                    adapterId: path.sourceInfo.adapterId,
+                    id: path.sourceInfo.id,
+                },
+                ..Default::default()
+            };
+            let found = DisplayConfigGetDeviceInfo(&mut source.header);
+            let found_name = String::from_utf16_lossy(&source.viewGdiDeviceName);
+            if found != 0 || found_name.trim_end_matches('\0') != name {
+                return None;
+            }
+            let mut level = DISPLAYCONFIG_SDR_WHITE_LEVEL {
+                header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                    r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL,
+                    size: size_of::<DISPLAYCONFIG_SDR_WHITE_LEVEL>() as u32,
+                    adapterId: path.targetInfo.adapterId,
+                    id: path.targetInfo.id,
+                },
+                ..Default::default()
+            };
+            let is_known = DisplayConfigGetDeviceInfo(&mut level.header) == 0;
+            is_known.then_some(level.SDRWhiteLevel as f32 / 1000.)
+        })
     }
 }
 
@@ -104,6 +161,8 @@ pub struct Capture {
     /// Our own copy, so the screen can be sent again when it stands still.
     copy: ID3D11Texture2D,
     rotation: DXGI_MODE_ROTATION,
+    /// See [`Display::white`].
+    white: Option<f32>,
     size: (u32, u32),
     has_picture: bool,
 }
@@ -121,8 +180,23 @@ impl Capture {
 
     fn on(gpu: Gpu, display: &Display) -> Result<Self> {
         follow_desktop();
-        let duplication =
-            unsafe { display.output.DuplicateOutput(&gpu.device) }.context("the screen can't be captured")?;
+        // The ordinary way makes everything on an HDR monitor too bright.
+        let hdr = display.white().and_then(|white| {
+            let format = [DXGI_FORMAT_R16G16B16A16_FLOAT];
+            let output = display.output.cast::<IDXGIOutput5>().ok()?;
+            Some((unsafe { output.DuplicateOutput1(&gpu.device, 0, &format) }.ok()?, white))
+        });
+        let (duplication, white) = match hdr {
+            Some((duplication, white)) => (duplication, Some(white)),
+            None => {
+                let ordinary = unsafe { display.output.DuplicateOutput(&gpu.device) };
+                (ordinary.context("the screen can't be captured")?, None)
+            }
+        };
+        let format = match white {
+            Some(_) => DXGI_FORMAT_R16G16B16A16_FLOAT,
+            None => DXGI_FORMAT_B8G8R8A8_UNORM,
+        };
         let description = unsafe { duplication.GetDesc() };
         // The picture isn't rotated yet, but the mode's size is.
         let turned = matches!(
@@ -133,10 +207,11 @@ impl Capture {
         let raw = if turned { (size.1, size.0) } else { size };
         let uses = D3D11_BIND_FLAG(D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0);
         Ok(Self {
-            copy: gpu.shared_texture(raw, DXGI_FORMAT_B8G8R8A8_UNORM, uses)?,
+            copy: gpu.shared_texture(raw, format, uses)?,
             gpu,
             duplication,
             rotation: description.Rotation,
+            white,
             size: raw,
             has_picture: false,
         })
@@ -160,7 +235,7 @@ impl Capture {
     pub fn shared(&self, gpu: &crate::vulkan::Gpu) -> Result<crate::vulkan::Image> {
         let handle = unsafe { self.copy.cast::<IDXGIResource>()?.GetSharedHandle()? };
         let turns = (self.rotation.0 - 1).max(0) as u32;
-        crate::vulkan::Image::from_direct3d(gpu, handle.0 as isize, self.size.0, self.size.1, turns)
+        crate::vulkan::Image::from_direct3d(gpu, handle.0 as isize, self.size, turns, self.white)
     }
 
     /// Waits for something to change. An error means the capture has to be made anew, for example because the

@@ -46,6 +46,12 @@ pub struct Picture<'a> {
     pub(super) shown: vk::Extent2D,
 }
 
+impl Picture<'_> {
+    pub fn size(&self) -> (u32, u32) {
+        (self.shown.width, self.shown.height)
+    }
+}
+
 fn with_profile<T>(use_it: impl FnOnce(&vk::VideoProfileInfoKHR<'_>) -> Result<T>) -> Result<T> {
     let mut h264 = vk::VideoDecodeH264ProfileInfoKHR::default()
         .std_profile_idc(StdVideoH264ProfileIdc_STD_VIDEO_H264_PROFILE_IDC_HIGH)
