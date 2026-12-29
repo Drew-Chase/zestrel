@@ -10,8 +10,10 @@
     "build": "vite build"
   },
   "devDependencies": {
-    "@fontsource-variable/instrument-sans": "^5.2.0",
+    "@fontsource-variable/figtree": "^6.0.0",
+    "@fontsource-variable/unbounded": "^6.0.1",
     "@tailwindcss/vite": "^4.3.5",
+    "sharp": "^0.35.6",
     "tailwindcss": "^4.3.5",
     "vite": "8.4.5"
   }

@@ -37,6 +37,12 @@ dev-website: website-deps
 website-deps:
     pnpm install --frozen-lockfile
 
+[doc("Redraws the pictures the app and the website share")]
+[group("develop")]
+[working-directory("website")]
+artwork: website-deps
+    node scripts/artwork.js
+
 [doc("Starts the development database on port 13106")]
 [group("develop")]
 db-up:
