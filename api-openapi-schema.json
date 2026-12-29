@@ -4,7 +4,7 @@
     "title": "Zestrel",
     "version": "0.1.0",
     "summary": "Accounts, computers and friends",
-    "description": "The central API of Zestrel. It lists the computers of an account and introduces them to each other. It answers in JSON only.\n\n**Signing in.** Every computer has an Ed25519 key. It asks for a challenge (`GET /auth/challenge`), signs it, and sends the result as `device` when it creates an account or signs in. The answer holds a token for this one computer, which goes into the `Authorization: Bearer` header. The token works until the computer signs out, is removed, or the password is reset.\n\n**Staying online.** A computer is online while it is connected to `GET /ws`.\n\n**Errors.** Every failed request answers with a `Failure`, whose text can be shown to the user. The one exception is a request to `/ws` that isn't a WebSocket handshake."
+    "description": "The central API of Zestrel. It lists the computers of an account and introduces them to each other. It answers in JSON only.\n\n**Signing in.** Every computer has an Ed25519 key. It asks for a challenge (`GET /auth/challenge`), signs it, and sends the result as `device` when it creates an account or signs in. The answer holds a token for this one computer, which goes into the `Authorization: Bearer` header. The token works until the computer signs out, is removed, or the password is reset.\n\n**Codes at sign-in.** The password is enough at an address the account signed in from during the last 90 days. Anywhere else, `POST /auth/login` answers 403 and names where the code comes from: an email it just sent, or the account's authenticator app. The same request with `code` added then signs in, and the address is authorized for 90 days.\n\n**Staying online.** A computer is online while it is connected to `GET /ws`.\n\n**Errors.** Every failed request answers with a `Failure`, whose text can be shown to the user. The one exception is a request to `/ws` that isn't a WebSocket handshake."
   },
   "servers": [
     {
@@ -25,6 +25,10 @@
     {
       "name": "Accounts",
       "description": "Creating an account, signing in and out, and resetting the password."
+    },
+    {
+      "name": "Security",
+      "description": "Codes at sign-in, and the addresses that don't need one."
     },
     {
       "name": "Computers",
@@ -293,7 +297,7 @@
           "Accounts"
         ],
         "summary": "Sign this computer in",
-        "description": "A computer belongs to one account at a time, so signing in elsewhere takes it off the account it was on. Signing in again on the same account keeps the computer's entry and ends its old token.\n\nWhen the computer is new to the account, the owner gets an email.",
+        "description": "A computer belongs to one account at a time, so signing in elsewhere takes it off the account it was on. Signing in again on the same account keeps the computer's entry and ends its old token.\n\nWhen the computer is new to the account, the owner gets an email.\n\nSent without `code`, this answers 403 when a code is needed. Send it again with the code and a new challenge. Every sign-in starts the 90 days of its address again.",
         "security": [],
         "requestBody": {
           "required": true,
@@ -317,7 +321,7 @@
             }
           },
           "400": {
-            "description": "The proof was refused, or the account is full.",
+            "description": "The proof or the code was refused, or the account is full.",
             "content": {
               "application/json": {
                 "schema": {
@@ -343,6 +347,16 @@
                     "value": {
                       "error": "Json deserialize error: missing field `email` at line 1 column 2"
                     }
+                  },
+                  "wrongEmailCode": {
+                    "value": {
+                      "error": "That code is wrong or has expired."
+                    }
+                  },
+                  "wrongAppCode": {
+                    "value": {
+                      "error": "That code is wrong or was already used."
+                    }
                   }
                 }
               }
@@ -365,8 +379,38 @@
               }
             }
           },
+          "403": {
+            "description": "The password was right, but a code is needed too.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecondStep"
+                },
+                "examples": {
+                  "email": {
+                    "value": {
+                      "error": "This sign-in needs a code. Update Zestrel to enter it.",
+                      "code_needed": {
+                        "source": "email",
+                        "id": "0b9e3b0a-6d0c-4a4e-9f7b-0d3a7f0c5a11"
+                      }
+                    }
+                  },
+                  "authenticator": {
+                    "value": {
+                      "error": "This sign-in needs a code. Update Zestrel to enter it.",
+                      "code_needed": {
+                        "source": "authenticator",
+                        "id": null
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
           "429": {
-            "description": "Too many wrong tries: 10 an hour for one address from one place, 100 an hour for one address, or 60 an hour from one place.",
+            "description": "Too many wrong tries: 10 an hour for one address from one place, 100 an hour for one address, or 60 an hour from one place. Also too many codes by email, with the limits of `POST /auth/register`, or more than 10 wrong codes an hour or 20 a day from an authenticator app.",
             "content": {
               "application/json": {
                 "schema": {
@@ -377,6 +421,11 @@
                     "value": {
                       "error": "Too many tries. Wait an hour, or reset your password."
                     }
+                  },
+                  "codes": {
+                    "value": {
+                      "error": "Too many wrong codes. Try again in an hour."
+                    }
                   }
                 }
               }
@@ -384,6 +433,23 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "description": "The email with the code couldn't be sent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                },
+                "examples": {
+                  "mail": {
+                    "value": {
+                      "error": "We couldn't send you an email. Please try again later."
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -501,7 +567,7 @@
           "Accounts"
         ],
         "summary": "Choose a new password",
-        "description": "Uses up the code from `POST /auth/forgot` and signs out every computer of the account, which also ends all sharing.",
+        "description": "Uses up the code from `POST /auth/forgot` and signs out every computer of the account, which also ends all sharing.\n\nForgets all authorized addresses. The one this comes from is authorized again, unless the account has an authenticator app, which stays on.",
         "security": [],
         "requestBody": {
           "required": true,
@@ -570,6 +636,319 @@
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/account/security": {
+      "get": {
+        "operationId": "security",
+        "tags": [
+          "Security"
+        ],
+        "summary": "How the account is protected",
+        "responses": {
+          "200": {
+            "description": "The current state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Security"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/account/authenticator": {
+      "post": {
+        "operationId": "startAuthenticator",
+        "tags": [
+          "Security"
+        ],
+        "summary": "Start setting up an authenticator app",
+        "description": "Makes a new secret. Nothing changes until a code is confirmed with `PUT`. Starting again replaces the secret.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartAuthenticator"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The secret for the app: codes of 6 digits, 30 seconds each, SHA-1.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewAuthenticator"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The password is wrong, or an app is on already.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                },
+                "examples": {
+                  "wrong": {
+                    "value": {
+                      "error": "That password is wrong."
+                    }
+                  },
+                  "on": {
+                    "value": {
+                      "error": "You already use an authenticator app. Turn it off first."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "description": "Too many wrong passwords or codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                },
+                "examples": {
+                  "tries": {
+                    "value": {
+                      "error": "Too many tries. Wait an hour, or reset your password."
+                    }
+                  },
+                  "codes": {
+                    "value": {
+                      "error": "Too many wrong codes. Try again in an hour."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "put": {
+        "operationId": "confirmAuthenticator",
+        "tags": [
+          "Security"
+        ],
+        "summary": "Turn the authenticator app on",
+        "description": "Codes then come from the app instead of by email. The owner gets an email.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmAuthenticator"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "It's on. The recovery codes can't be read again later.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryCodes"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The code is wrong, or setting up wasn't started.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                },
+                "examples": {
+                  "wrong": {
+                    "value": {
+                      "error": "That code is wrong or was already used."
+                    }
+                  },
+                  "start": {
+                    "value": {
+                      "error": "Start setting up the app again."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "description": "Too many wrong passwords or codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                },
+                "examples": {
+                  "tries": {
+                    "value": {
+                      "error": "Too many tries. Wait an hour, or reset your password."
+                    }
+                  },
+                  "codes": {
+                    "value": {
+                      "error": "Too many wrong codes. Try again in an hour."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/account/authenticator/remove": {
+      "post": {
+        "operationId": "removeAuthenticator",
+        "tags": [
+          "Security"
+        ],
+        "summary": "Turn the authenticator app off",
+        "description": "Codes then come by email again. The recovery codes stop working. The owner gets an email.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoveAuthenticator"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "It's off."
+          },
+          "400": {
+            "description": "The password or the code is wrong.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                },
+                "examples": {
+                  "password": {
+                    "value": {
+                      "error": "That password is wrong."
+                    }
+                  },
+                  "code": {
+                    "value": {
+                      "error": "That code is wrong or was already used."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "description": "Too many wrong passwords or codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                },
+                "examples": {
+                  "tries": {
+                    "value": {
+                      "error": "Too many tries. Wait an hour, or reset your password."
+                    }
+                  },
+                  "codes": {
+                    "value": {
+                      "error": "Too many wrong codes. Try again in an hour."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/account/authorized-ips/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "delete": {
+        "operationId": "forgetIp",
+        "tags": [
+          "Security"
+        ],
+        "summary": "Ask for a code at an address again",
+        "description": "Computers that are signed in there stay signed in.",
+        "responses": {
+          "204": {
+            "description": "Forgotten."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "The account has no such address.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                },
+                "examples": {
+                  "none": {
+                    "value": {
+                      "error": "That address isn't on your account."
+                    }
+                  }
+                }
+              }
+            }
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -1313,6 +1692,10 @@
           },
           "device": {
             "$ref": "#/components/schemas/DeviceProof"
+          },
+          "code": {
+            "$ref": "#/components/schemas/LoginCode",
+            "description": "Only after the answer 403."
           }
         },
         "required": [
@@ -1638,6 +2021,194 @@
         },
         "required": [
           "type"
+        ]
+      },
+      "LoginCode": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "From `CodeNeeded`."
+          },
+          "code": {
+            "type": "string",
+            "description": "From the email or the authenticator app, or a recovery code."
+          }
+        },
+        "required": [
+          "code"
+        ]
+      },
+      "SecondStep": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "For apps that don't know about codes."
+          },
+          "code_needed": {
+            "$ref": "#/components/schemas/CodeNeeded"
+          }
+        },
+        "required": [
+          "error",
+          "code_needed"
+        ]
+      },
+      "CodeNeeded": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "email",
+              "authenticator"
+            ],
+            "description": "More may be added."
+          },
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Names the code that was sent by email."
+          }
+        },
+        "required": [
+          "source",
+          "id"
+        ]
+      },
+      "Security": {
+        "type": "object",
+        "properties": {
+          "has_authenticator": {
+            "type": "boolean",
+            "description": "Without one, codes are sent by email."
+          },
+          "recovery_codes": {
+            "type": "integer",
+            "description": "How many are left."
+          },
+          "authorized_ips": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuthorizedIp"
+            },
+            "description": "The latest first."
+          }
+        },
+        "required": [
+          "has_authenticator",
+          "recovery_codes",
+          "authorized_ips"
+        ]
+      },
+      "AuthorizedIp": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ip": {
+            "type": "string",
+            "description": "An address, or the first half of one for IPv6.",
+            "examples": [
+              "203.0.113.9",
+              "2001:db8:1:2::/64"
+            ]
+          },
+          "last_login": {
+            "type": "integer",
+            "format": "int64",
+            "description": "In seconds since 1970."
+          }
+        },
+        "required": [
+          "id",
+          "ip",
+          "last_login"
+        ]
+      },
+      "StartAuthenticator": {
+        "type": "object",
+        "properties": {
+          "password": {
+            "type": "string",
+            "format": "password"
+          }
+        },
+        "required": [
+          "password"
+        ]
+      },
+      "NewAuthenticator": {
+        "type": "object",
+        "properties": {
+          "secret": {
+            "type": "string",
+            "description": "In base32, for typing into the app."
+          },
+          "uri": {
+            "type": "string",
+            "description": "The same as an `otpauth` link, for a QR code."
+          }
+        },
+        "required": [
+          "secret",
+          "uri"
+        ]
+      },
+      "ConfirmAuthenticator": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ]
+      },
+      "RecoveryCodes": {
+        "type": "object",
+        "properties": {
+          "codes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "examples": [
+                "K7M2-3XQP-ABCD-EFGH"
+              ]
+            },
+            "description": "Each works once, instead of a code from the app."
+          }
+        },
+        "required": [
+          "codes"
+        ]
+      },
+      "RemoveAuthenticator": {
+        "type": "object",
+        "properties": {
+          "password": {
+            "type": "string",
+            "format": "password"
+          },
+          "code": {
+            "type": "string",
+            "description": "From the app, or a recovery code."
+          }
+        },
+        "required": [
+          "password",
+          "code"
         ]
       }
     }

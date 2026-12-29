@@ -90,6 +90,9 @@ location / {
 }
 ```
 
+Keep the `X-Real-IP` line. The API uses that address to decide whether a sign-in needs a code. Without it, every sign-in
+needs one.
+
 In Cloudflare, set `relay` and `api` to **DNS only**. Otherwise all relayed video passes through Cloudflare, and the API
 sees Cloudflare's addresses instead of the users': strangers then share one limit on sign-in attempts, and the address
 stored for each computer is wrong.

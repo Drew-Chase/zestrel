@@ -46,6 +46,92 @@ pub struct Login {
     pub email: String,
     pub password: String,
     pub device: DeviceProof,
+    /// Only after the server answered with [`SecondStep`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<LoginCode>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoginCode {
+    /// From [`CodeNeeded`].
+    pub id: Option<Uuid>,
+    /// From the email or the authenticator app, or a recovery code.
+    pub code: String,
+}
+
+/// Answers a sign-in with the right password from a place the account hasn't used for 90 days.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecondStep {
+    pub error: String,
+    pub code_needed: CodeNeeded,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodeNeeded {
+    pub source: CodeSource,
+    /// Names the code that was sent by email.
+    pub id: Option<Uuid>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CodeSource {
+    Email,
+    Authenticator,
+    /// One that this version doesn't know yet.
+    #[serde(other)]
+    Unknown,
+}
+
+/// How an account is protected.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Security {
+    /// Without one, codes are sent by email.
+    pub has_authenticator: bool,
+    /// How many are left.
+    pub recovery_codes: i64,
+    pub authorized_ips: Vec<AuthorizedIp>,
+}
+
+/// A place where signing in takes only the password, until 90 days after the last time.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuthorizedIp {
+    pub id: Uuid,
+    /// An address, or the first half of one for IPv6, such as `2001:db8:1:2::/64`.
+    pub ip: String,
+    /// In seconds since 1970.
+    pub last_login: i64,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct StartAuthenticator {
+    pub password: String,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct NewAuthenticator {
+    /// For typing into the authenticator app.
+    pub secret: String,
+    /// The same as a link, for a QR code.
+    pub uri: String,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct ConfirmAuthenticator {
+    pub code: String,
+}
+
+/// Each works once, instead of a code from the authenticator app.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct RecoveryCodes {
+    pub codes: Vec<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct RemoveAuthenticator {
+    pub password: String,
+    /// From the app, or a recovery code.
+    pub code: String,
 }
 
 #[derive(Clone, Serialize, Deserialize)]

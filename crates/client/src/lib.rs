@@ -11,8 +11,9 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use uuid::Uuid;
 use zestrel_protocol::{
-    Challenge, CodeSent, DeviceProof, Failure, Forgot, Invite, Login, Register, Rename, Reset, Session, System, Verify,
-    proof_message,
+    Challenge, CodeNeeded, CodeSent, ConfirmAuthenticator, DeviceProof, Failure, Forgot, Invite, Login, LoginCode,
+    NewAuthenticator, RecoveryCodes, Register, RemoveAuthenticator, Rename, Reset, SecondStep, Security, Session,
+    StartAuthenticator, System, Verify, proof_message,
 };
 
 pub use live::Live;
@@ -38,6 +39,13 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub struct Computer {
     pub name: String,
     pub key: SecretKey,
+}
+
+/// Where a sign-in with the right password led.
+#[derive(Clone)]
+pub enum SignIn {
+    Done(Session),
+    CodeNeeded(CodeNeeded),
 }
 
 #[derive(Clone)]
@@ -79,15 +87,67 @@ impl Client {
         self.post("auth/verify", &body).await
     }
 
-    pub async fn login(&self, email: &str, password: &str, computer: &Computer) -> Result<Session> {
+    /// Signs in with the password. Where the account hasn't been used lately, the server asks for a code too. Call this
+    /// again with it.
+    pub async fn login(
+        &self,
+        email: &str,
+        password: &str,
+        code: Option<LoginCode>,
+        computer: &Computer,
+    ) -> Result<SignIn> {
         let body = Login {
             email: email.to_owned(),
             password: password.to_owned(),
             device: self.prove(email, computer).await?,
+            code,
         };
         // Here 401 means a wrong password, not a token that stopped working.
-        let request = self.http.post(self.url("auth/login")).json(&body);
-        read(send(request).await?).await
+        let response = send(self.http.post(self.url("auth/login")).json(&body)).await?;
+        if response.status() == StatusCode::FORBIDDEN {
+            let step: SecondStep = response.json().await.map_err(|error| {
+                tracing::warn!("the answer makes no sense: {error}");
+                Error::Unreachable
+            })?;
+            return Ok(SignIn::CodeNeeded(step.code_needed));
+        }
+        read(response).await.map(SignIn::Done)
+    }
+
+    /// How the account is protected.
+    pub async fn security(&self, token: &str) -> Result<Security> {
+        answer(self.signed_in(Method::GET, "account/security", token)).await
+    }
+
+    /// Starts setting up an authenticator app. [`Self::confirm_authenticator`] turns it on.
+    pub async fn start_authenticator(&self, token: &str, password: &str) -> Result<NewAuthenticator> {
+        let body = StartAuthenticator {
+            password: password.to_owned(),
+        };
+        answer(self.signed_in(Method::POST, "account/authenticator", token).json(&body)).await
+    }
+
+    /// Returns the recovery codes, which can't be read again later.
+    pub async fn confirm_authenticator(&self, token: &str, code: &str) -> Result<Vec<String>> {
+        let body = ConfirmAuthenticator { code: code.to_owned() };
+        let new: RecoveryCodes =
+            answer(self.signed_in(Method::PUT, "account/authenticator", token).json(&body)).await?;
+        Ok(new.codes)
+    }
+
+    /// Goes back to codes by email. Takes a code from the app, or a recovery code.
+    pub async fn remove_authenticator(&self, token: &str, password: &str, code: &str) -> Result<()> {
+        let body = RemoveAuthenticator {
+            password: password.to_owned(),
+            code: code.to_owned(),
+        };
+        let request = self.signed_in(Method::POST, "account/authenticator/remove", token);
+        finish(request.json(&body)).await
+    }
+
+    /// Asks for a code again at an address that didn't need one.
+    pub async fn forget_ip(&self, token: &str, id: Uuid) -> Result<()> {
+        finish(self.signed_in(Method::DELETE, &format!("account/authorized-ips/{id}"), token)).await
     }
 
     /// Asks for a code by email. [`Self::reset`] then changes the password.
@@ -189,6 +249,14 @@ async fn finish(request: RequestBuilder) -> Result<()> {
         StatusCode::UNAUTHORIZED => Err(Error::SignedOut),
         _ => Err(refusal(response).await),
     }
+}
+
+async fn answer<T: DeserializeOwned>(request: RequestBuilder) -> Result<T> {
+    let response = send(request).await?;
+    if response.status() == StatusCode::UNAUTHORIZED {
+        return Err(Error::SignedOut);
+    }
+    read(response).await
 }
 
 async fn read<T: DeserializeOwned>(response: reqwest::Response) -> Result<T> {

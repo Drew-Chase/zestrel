@@ -7,7 +7,7 @@ use actix_web::{App, HttpServer};
 use sqlx::MySqlPool;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use uuid::Uuid;
-use zestrel_client::{Client, Computer, Error, Live, SecretKey};
+use zestrel_client::{Client, Computer, Error, Live, SecretKey, SignIn};
 use zestrel_protocol::{Device, Session};
 
 use crate::Services;
@@ -20,7 +20,7 @@ pub(super) struct Server {
 	pub(super) client: Client,
 	address: String,
 	outbox: Arc<Mutex<Vec<Mail>>>,
-	pool: MySqlPool,
+	pub(super) pool: MySqlPool,
 }
 
 impl Server {
@@ -53,14 +53,14 @@ impl Server {
 		panic!("{count} messages expected, sent: {:?}", self.outbox.lock().unwrap());
 	}
 
-	async fn last_code(&self, count: usize) -> String {
+	pub(super) async fn last_code(&self, count: usize) -> String {
 		let sent = self.mail(count).await;
 		let text = &sent.last().unwrap().text;
 		text.strip_prefix("Your code is ").expect("a code")[..6].to_string()
 	}
 
 	/// Lets the next code be asked for without waiting a minute.
-	async fn forget_sends(&self) {
+	pub(super) async fn forget_sends(&self) {
 		sqlx::query("DELETE FROM attempts").execute(&self.pool).await.unwrap();
 	}
 
@@ -69,6 +69,14 @@ impl Server {
 		let id = self.client.register(email, PASSWORD).await.unwrap();
 		let code = self.last_code(count + 1).await;
 		self.client.verify(id, &code, email, computer).await.unwrap()
+	}
+
+	/// Signs in where the password is enough.
+	pub(super) async fn login(&self, email: &str, password: &str, computer: &Computer) -> Result<Session, Error> {
+		match self.client.login(email, password, None, computer).await? {
+			SignIn::Done(session) => Ok(session),
+			SignIn::CodeNeeded(needed) => panic!("{needed:?}"),
+		}
 	}
 
 	pub(super) fn listen(&self, session: &Session) -> UnboundedReceiver<Live> {
@@ -86,7 +94,7 @@ pub(super) fn computer(name: &str) -> Computer {
 	}
 }
 
-fn other_than(code: &str) -> &'static str {
+pub(super) fn other_than(code: &str) -> &'static str {
 	if code == "000000" { "111111" } else { "000000" }
 }
 
@@ -131,7 +139,7 @@ async fn computers_see_each_other_come_and_go(pool: MySqlPool) {
 	assert_eq!((list[0].id, list[0].name.as_str()), (desk.device, "Desk"));
 	assert_eq!(list[0].address.as_deref(), Some("127.0.0.1"));
 
-	let laptop = server.client.login(EMAIL, PASSWORD, &computer("Laptop")).await.unwrap();
+	let laptop = server.login(EMAIL, PASSWORD, &computer("Laptop")).await.unwrap();
 	next_list(&mut live, |list| list.len() == 2 && !list[1].online).await;
 	assert!(server.mail(2).await[1].text.contains("\"Laptop\""));
 	let laptop_live = server.listen(&laptop);
@@ -154,7 +162,7 @@ async fn computers_see_each_other_come_and_go(pool: MySqlPool) {
 async fn removing_a_computer_signs_it_out_at_once(pool: MySqlPool) {
 	let server = Server::start(pool).await;
 	let desk = server.sign_up(EMAIL, &computer("Desk")).await;
-	let laptop = server.client.login(EMAIL, PASSWORD, &computer("Laptop")).await.unwrap();
+	let laptop = server.login(EMAIL, PASSWORD, &computer("Laptop")).await.unwrap();
 	let mut live = server.listen(&laptop);
 	next_list(&mut live, |list| list.len() == 2).await;
 	server.client.remove(&desk.token, laptop.device).await.unwrap();
@@ -233,7 +241,7 @@ async fn a_computer_belongs_to_one_account(pool: MySqlPool) {
 	signed_out(&mut live).await;
 	// Signing in again on the same account keeps the entry and its name, but not the old token.
 	server.client.rename(&bob.token, bob.device, "Kitchen").await.unwrap();
-	let again = server.client.login("bob@example.com", PASSWORD, &shared).await.unwrap();
+	let again = server.login("bob@example.com", PASSWORD, &shared).await.unwrap();
 	assert_eq!(again.device, bob.device);
 	assert_eq!(server.client.logout(&bob.token).await, Err(Error::SignedOut));
 	assert_eq!(next_list(&mut server.listen(&again), |_| true).await[0].name, "Kitchen");
@@ -292,10 +300,10 @@ async fn a_stranger_cannot_choose_the_password(pool: MySqlPool) {
 	let session = server.client.verify(mine, &code, EMAIL, &desk).await.unwrap();
 	server.client.logout(&session.token).await.unwrap();
 	refused(
-		server.client.login(EMAIL, "chosen by eve", &desk).await,
+		server.login(EMAIL, "chosen by eve", &desk).await,
 		"Wrong email or password",
 	);
-	server.client.login(EMAIL, PASSWORD, &desk).await.unwrap();
+	server.login(EMAIL, PASSWORD, &desk).await.unwrap();
 }
 
 #[sqlx::test]
@@ -312,11 +320,11 @@ async fn answers_do_not_show_who_has_an_account(pool: MySqlPool) {
 	);
 	server.client.forgot("nobody@example.com").await.unwrap();
 	refused(
-		server.client.login("nobody@example.com", PASSWORD, &desk).await,
+		server.login("nobody@example.com", PASSWORD, &desk).await,
 		"Wrong email or password",
 	);
 	refused(
-		server.client.login(EMAIL, "wrong password", &desk).await,
+		server.login(EMAIL, "wrong password", &desk).await,
 		"Wrong email or password",
 	);
 	assert_eq!(server.mail(2).await.len(), 2);
@@ -339,11 +347,8 @@ async fn resetting_the_password_signs_everything_out(pool: MySqlPool) {
 		server.client.reset(id, &code, "yet another one").await,
 		"wrong or has expired",
 	);
-	refused(
-		server.client.login(EMAIL, PASSWORD, &desk).await,
-		"Wrong email or password",
-	);
-	server.client.login(EMAIL, "a new password", &desk).await.unwrap();
+	refused(server.login(EMAIL, PASSWORD, &desk).await, "Wrong email or password");
+	server.login(EMAIL, "a new password", &desk).await.unwrap();
 }
 
 #[sqlx::test]
@@ -354,11 +359,11 @@ async fn guessing_and_sending_are_limited(pool: MySqlPool) {
 	refused(server.client.forgot(EMAIL).await, "Wait a minute");
 	for _ in 0..10 {
 		refused(
-			server.client.login(EMAIL, "wrong password", &desk).await,
+			server.login(EMAIL, "wrong password", &desk).await,
 			"Wrong email or password",
 		);
 	}
-	refused(server.client.login(EMAIL, PASSWORD, &desk).await, "Too many tries");
+	refused(server.login(EMAIL, PASSWORD, &desk).await, "Too many tries");
 }
 
 #[sqlx::test]

@@ -43,7 +43,7 @@ async fn befriend(server: &Server, one: &Session, other: &Session) {
 async fn a_friend_sees_only_what_is_shared(pool: MySqlPool) {
 	let server = Server::start(pool).await;
 	let ada = server.sign_up(EMAIL, &computer("Desk")).await;
-	server.client.login(EMAIL, PASSWORD, &computer("Laptop")).await.unwrap();
+	server.login(EMAIL, PASSWORD, &computer("Laptop")).await.unwrap();
 	let bob = server.sign_up(BOB, &computer("Phone")).await;
 	let (mut adas, mut bobs) = (server.listen(&ada), server.listen(&bob));
 	next(&mut bobs, |_| true).await;

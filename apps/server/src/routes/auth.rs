@@ -2,18 +2,19 @@ use actix_web::{HttpRequest, HttpResponse, Responder, get, post, web};
 use sqlx::MySqlPool;
 use uuid::Uuid;
 use zestrel_protocol::{
-	Account, Challenge, CodeSent, Forgot, Login, Register, Reset, Session, Verify, normalize_email,
+	Account, Challenge, CodeNeeded, CodeSent, CodeSource, Forgot, Login, LoginCode, Register, Reset, Session, Verify,
+	normalize_email,
 };
 
 use crate::util::codes::{self, Purpose};
 use crate::util::device_key::Challenges;
 use crate::util::devices::{self, Arrival};
 use crate::util::http_error::{Error, Result};
-use crate::util::limits::{self, client_address, client_group};
-use crate::util::mail::{self, Mailer};
-use crate::util::password;
+use crate::util::limits::{self, client_address, client_group, client_ip};
+use crate::util::mail::{self, Mail, Mailer};
 use crate::util::presence::Presence;
 use crate::util::session::{SignedIn, Token};
+use crate::util::{authenticator, authorized_ips, password};
 
 async fn has_account(pool: &MySqlPool, email: &str) -> Result<bool> {
 	let found: Option<i32> = sqlx::query_scalar("SELECT 1 FROM users WHERE email = ?")
@@ -52,10 +53,7 @@ async fn register(
 	} else {
 		mail::register_code(&email, &code.code)
 	};
-	mailer.send(message).await.map_err(|e| {
-		tracing::error!("code not sent: {e:#}");
-		Error::Unavailable("We couldn't send you an email. Please try again later.".to_string())
-	})?;
+	send_code(&mailer, message).await?;
 	Ok(HttpResponse::Accepted().json(CodeSent { id: code.id }))
 }
 
@@ -89,6 +87,7 @@ async fn verify(
 	if created.rows_affected() == 0 {
 		return Err(wrong());
 	}
+	authorized_ips::authorize(&mut db, user, client_ip(&req).as_deref()).await?;
 	let arrival = devices::sign_in(&mut db, user, key, &device, &token, client_address(&req)).await?;
 	db.commit().await?;
 	announce(&presence, user, &arrival);
@@ -99,7 +98,7 @@ async fn verify(
 	}))
 }
 
-/// POST /auth/login
+/// POST /auth/login: answers 403 when a code is needed too. The same request with the code then signs in.
 #[post("/login")]
 async fn login(
 	req: HttpRequest,
@@ -113,6 +112,7 @@ async fn login(
 		email,
 		password,
 		device,
+		code,
 	} = body.into_inner();
 	let email = normalize_email(&email);
 	let from = client_group(&req);
@@ -133,6 +133,16 @@ async fn login(
 	};
 	limits::login_succeeded(&pool, &email, &from).await?;
 
+	let ip = client_ip(&req);
+	let second_step = second_step(&pool, user, &email, ip.as_deref(), &from, code).await?;
+	if let SecondStep::Ask(source) = second_step {
+		let id = match source {
+			CodeSource::Email => Some(send_login_code(&pool, &mailer, &email, &from, &req).await?),
+			_ => None,
+		};
+		return Err(Error::CodeNeeded(CodeNeeded { source, id }));
+	}
+
 	let token = Token::new();
 	let mut db = pool.begin().await?;
 	// A reset that finished meanwhile signed everything out, so the old password must not add a computer after it.
@@ -143,8 +153,19 @@ async fn login(
 	if current != Some(stored) {
 		return Err(Error::Unauthorized("Wrong email or password.".to_string()));
 	}
+	match second_step {
+		SecondStep::Emailed(id) => {
+			if !codes::use_up(&mut db, Purpose::Login, id, &email).await? {
+				return Err(Error::BadRequest("That code is wrong or has expired.".to_string()));
+			}
+		}
+		SecondStep::Authenticator(code) => authenticator::use_code(&mut db, user, &code).await?,
+		SecondStep::NotNeeded | SecondStep::Ask(_) => {}
+	}
+	authorized_ips::authorize(&mut db, user, ip.as_deref()).await?;
 	let arrival = devices::sign_in(&mut db, user, key, &device, &token, client_address(&req)).await?;
 	db.commit().await?;
+	limits::code_succeeded(&pool, &email).await?;
 	announce(&presence, user, &arrival);
 	if arrival.is_new {
 		mailer.send_later(mail::new_device(&email, &devices::clean_name(&device.name)));
@@ -154,6 +175,74 @@ async fn login(
 		device: arrival.device,
 		account: Account { email },
 	}))
+}
+
+/// What a sign-in with the right password still has to do.
+enum SecondStep {
+	NotNeeded,
+	Ask(CodeSource),
+	/// The code from this email was right.
+	Emailed(Uuid),
+	/// Not checked yet, only counted as a guess. Checking uses it up, which belongs to the sign-in's transaction.
+	Authenticator(String),
+}
+
+async fn second_step(
+	pool: &MySqlPool,
+	user: Uuid,
+	email: &str,
+	ip: Option<&str>,
+	from: &str,
+	code: Option<LoginCode>,
+) -> Result<SecondStep> {
+	let (is_authorized, has_authenticator) = {
+		let mut db = pool.acquire().await?;
+		(
+			authorized_ips::is_authorized(&mut db, user, ip).await?,
+			authenticator::is_on(&mut db, user).await?,
+		)
+	};
+	if is_authorized {
+		return Ok(SecondStep::NotNeeded);
+	}
+	match (code, has_authenticator) {
+		(Some(LoginCode { code, .. }), true) => {
+			limits::check_code(pool, email, from).await?;
+			Ok(SecondStep::Authenticator(code))
+		}
+		(Some(LoginCode { id: Some(id), code }), false) => {
+			let sent = codes::check(pool, Purpose::Login, id, &code).await?;
+			// Someone else's code, sent for their own account.
+			if sent.email != email {
+				return Err(Error::BadRequest("That code is wrong or has expired.".to_string()));
+			}
+			Ok(SecondStep::Emailed(id))
+		}
+		(_, true) => Ok(SecondStep::Ask(CodeSource::Authenticator)),
+		(_, false) => Ok(SecondStep::Ask(CodeSource::Email)),
+	}
+}
+
+async fn send_login_code(
+	pool: &MySqlPool,
+	mailer: &Mailer,
+	email: &str,
+	from: &str,
+	req: &HttpRequest,
+) -> Result<Uuid> {
+	limits::check_send(pool, email, from).await?;
+	let code = codes::create(pool, Purpose::Login, email, None).await?;
+	let address = client_address(req).map_or_else(|| "an unknown address".to_string(), |ip| ip.to_string());
+	send_code(mailer, mail::login_code(email, &code.code, &address)).await?;
+	Ok(code.id)
+}
+
+/// Sends mail that someone waits for, so they have to know when it fails.
+async fn send_code(mailer: &Mailer, message: Mail) -> Result<()> {
+	mailer.send(message).await.map_err(|e| {
+		tracing::error!("code not sent: {e:#}");
+		Error::Unavailable("We couldn't send you an email. Please try again later.".to_string())
+	})
 }
 
 /// Connections from before this sign-in used a token that no longer works.
@@ -197,9 +286,10 @@ async fn forgot(
 	Ok(HttpResponse::Accepted().json(CodeSent { id: code.id }))
 }
 
-/// POST /auth/reset: changes the password and signs out every computer.
+/// POST /auth/reset: changes the password and signs out every computer. An authenticator app stays on.
 #[post("/reset")]
 async fn reset(
+	req: HttpRequest,
 	body: web::Json<Reset>,
 	pool: web::Data<MySqlPool>,
 	presence: web::Data<Presence>,
@@ -233,6 +323,15 @@ async fn reset(
 		.bind(user)
 		.execute(&mut *db)
 		.await?;
+	sqlx::query("DELETE FROM email_codes WHERE purpose = 'login' AND email = ?")
+		.bind(&used.email)
+		.execute(&mut *db)
+		.await?;
+	authorized_ips::forget_all(&mut db, user).await?;
+	// The code came from the mailbox, which is all that signing in here would ask for. An authenticator app asks for more.
+	if !authenticator::is_on(&mut db, user).await? {
+		authorized_ips::authorize(&mut db, user, client_ip(&req).as_deref()).await?;
+	}
 	sqlx::query("DELETE FROM attempts WHERE kind = 'login' AND email = ?")
 		.bind(&used.email)
 		.execute(&mut *db)

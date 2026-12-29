@@ -105,6 +105,7 @@ async fn clean_up_hourly(pool: MySqlPool) {
 		every_hour.tick().await;
 		for query in [
 			"DELETE FROM email_codes WHERE expires_at < NOW(3)",
+			"DELETE FROM authorized_ips WHERE last_login_at < NOW(3) - INTERVAL 90 DAY",
 			"DELETE FROM attempts WHERE created_at < NOW(3) - INTERVAL 1 DAY",
 		] {
 			if let Err(e) = sqlx::query(query).execute(&pool).await {

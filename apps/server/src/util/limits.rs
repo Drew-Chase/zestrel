@@ -21,6 +21,10 @@ const LOGINS_PER_EMAIL_AND_IP_HOUR: i64 = 10;
 const LOGINS_PER_EMAIL_HOUR: i64 = 100;
 const LOGINS_PER_IP_HOUR: i64 = 60;
 
+/// Guesses at a code from an authenticator app. Three of a million are right at any time.
+const CODES_PER_HOUR: i64 = 10;
+const CODES_PER_DAY: i64 = 20;
+
 /// Counts an email about to be sent, or refuses it.
 pub async fn check_send(pool: &MySqlPool, email: &str, ip: &str) -> Result<()> {
 	let id = record(pool, "send", email, ip).await?;
@@ -106,6 +110,35 @@ pub async fn login_succeeded(pool: &MySqlPool, email: &str, ip: &str) -> Result<
 	Ok(())
 }
 
+/// Counts a guess at a code from an authenticator app before it is checked. Call [`code_succeeded`] when it was right.
+pub async fn check_code(pool: &MySqlPool, email: &str, ip: &str) -> Result<()> {
+	let id = record(pool, "code", email, ip).await?;
+	let (hour, day): (i64, i64) = sqlx::query_as(
+		"SELECT COUNT(CASE WHEN created_at > NOW(3) - INTERVAL 1 HOUR THEN 1 END), COUNT(*)
+		 FROM attempts WHERE kind = 'code' AND email = ? AND created_at > NOW(3) - INTERVAL 1 DAY",
+	)
+	.bind(email)
+	.fetch_one(pool)
+	.await?;
+	let wait = if day > CODES_PER_DAY {
+		"Try again tomorrow."
+	} else if hour > CODES_PER_HOUR {
+		"Try again in an hour."
+	} else {
+		return Ok(());
+	};
+	forget(pool, id).await?;
+	Err(Error::TooManyRequests(format!("Too many wrong codes. {wait}")))
+}
+
+pub async fn code_succeeded(pool: &MySqlPool, email: &str) -> Result<()> {
+	sqlx::query("DELETE FROM attempts WHERE kind = 'code' AND email = ?")
+		.bind(email)
+		.execute(pool)
+		.await?;
+	Ok(())
+}
+
 async fn record(pool: &MySqlPool, kind: &str, email: &str, ip: &str) -> Result<u64> {
 	let added = sqlx::query("INSERT INTO attempts (kind, email, ip) VALUES (?, ?, ?)")
 		.bind(kind)
@@ -140,6 +173,14 @@ pub fn client_address(req: &HttpRequest) -> Option<IpAddr> {
 /// What limits are counted by. One IPv6 customer usually holds a whole /64, so that counts as one.
 pub fn client_group(req: &HttpRequest) -> String {
 	client_address(req).map_or_else(|| "unknown".to_string(), group)
+}
+
+/// What a sign-in is remembered by. Behind a proxy that doesn't say who is asking, everyone would seem to be this
+/// machine and nobody would need a code, so that counts as unknown.
+pub fn client_ip(req: &HttpRequest) -> Option<String> {
+	client_address(req)
+		.filter(|address| !address.is_loopback() || crate::DEBUG)
+		.map(group)
 }
 
 fn group(address: IpAddr) -> String {

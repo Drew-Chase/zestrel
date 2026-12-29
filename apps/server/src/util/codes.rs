@@ -13,6 +13,7 @@ const MAX_ATTEMPTS: u8 = 5;
 pub enum Purpose {
 	Register,
 	Reset,
+	Login,
 }
 
 impl Purpose {
@@ -20,6 +21,7 @@ impl Purpose {
 		match self {
 			Self::Register => "register",
 			Self::Reset => "reset",
+			Self::Login => "login",
 		}
 	}
 }

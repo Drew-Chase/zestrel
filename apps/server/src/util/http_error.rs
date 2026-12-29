@@ -1,7 +1,7 @@
 use actix_web::http::StatusCode;
 use actix_web::{HttpResponse, ResponseError};
 use tracing::error;
-use zestrel_protocol::Failure;
+use zestrel_protocol::{CodeNeeded, Failure, SecondStep};
 
 #[derive(thiserror::Error, Debug)]
 pub enum Error {
@@ -9,6 +9,9 @@ pub enum Error {
 	Internal(#[from] color_eyre::eyre::Error),
 	#[error("{0}")]
 	Unauthorized(String),
+	/// The password was right, but a code is needed too. Only apps that don't know about codes show the text.
+	#[error("This sign-in needs a code. Update Zestrel to enter it.")]
+	CodeNeeded(CodeNeeded),
 	#[error("{0}")]
 	NotFound(String),
 	#[error("{0}")]
@@ -30,6 +33,7 @@ impl ResponseError for Error {
 		match self {
 			Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
 			Self::Unauthorized(_) => StatusCode::UNAUTHORIZED,
+			Self::CodeNeeded(_) => StatusCode::FORBIDDEN,
 			Self::NotFound(_) => StatusCode::NOT_FOUND,
 			Self::BadRequest(_) => StatusCode::BAD_REQUEST,
 			Self::TooManyRequests(_) => StatusCode::TOO_MANY_REQUESTS,
@@ -43,6 +47,12 @@ impl ResponseError for Error {
 			Self::Internal(cause) => {
 				error!("request failed: {cause:#}");
 				"Something went wrong on our side. Please try again.".to_string()
+			}
+			Self::CodeNeeded(needed) => {
+				return HttpResponse::build(self.status_code()).json(SecondStep {
+					error: self.to_string(),
+					code_needed: *needed,
+				});
 			}
 			other => other.to_string(),
 		};

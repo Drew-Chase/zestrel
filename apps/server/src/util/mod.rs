@@ -1,3 +1,5 @@
+pub(crate) mod authenticator;
+pub(crate) mod authorized_ips;
 pub(crate) mod codes;
 pub(crate) mod config;
 pub(crate) mod db;

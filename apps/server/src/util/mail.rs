@@ -239,6 +239,44 @@ pub fn reset_code(to: &str, code: &str) -> Mail {
 	.mail()
 }
 
+pub fn login_code(to: &str, code: &str, address: &str) -> Mail {
+	Letter {
+		to,
+		subject: "Your Zestrel sign-in code",
+		heading: "Is this you?",
+		body: &format!(
+			"Someone is signing in from {address} with your password. Enter this code within 15 minutes to allow it."
+		),
+		action: Action::Code(code),
+		note: "If it isn't you, someone knows your password. Choose a new one in Zestrel, and never give the code to anyone.",
+	}
+	.mail()
+}
+
+pub fn authenticator_on(to: &str) -> Mail {
+	Letter {
+		to,
+		subject: "You turned on your authenticator app",
+		heading: "Authenticator app on",
+		body: "New places now need a code from your authenticator app instead of one by email. Keep your recovery codes somewhere safe, because they're the only way in without your phone.",
+		action: Action::None,
+		note: "If that wasn't you, someone is using your account on one of your computers. Reset your password right away.",
+	}
+	.mail()
+}
+
+pub fn authenticator_off(to: &str) -> Mail {
+	Letter {
+		to,
+		subject: "You turned off your authenticator app",
+		heading: "Authenticator app off",
+		body: "New places now need a code by email again.",
+		action: Action::None,
+		note: "If that wasn't you, reset your password right away.",
+	}
+	.mail()
+}
+
 pub fn password_changed(to: &str) -> Mail {
 	Letter {
 		to,
@@ -285,12 +323,15 @@ pub fn invitation(to: &str, from: &str) -> Mail {
 mod tests {
 	use super::*;
 
-	fn every_mail() -> [(&'static str, Mail); 6] {
+	fn every_mail() -> [(&'static str, Mail); 9] {
 		let to = "ada@example.com";
 		[
 			("register", register_code(to, "123456")),
 			("registered", already_registered(to)),
 			("reset", reset_code(to, "123456")),
+			("login", login_code(to, "123456", "203.0.113.9")),
+			("app-on", authenticator_on(to)),
+			("app-off", authenticator_off(to)),
 			("changed", password_changed(to)),
 			("device", new_device(to, "Ada's <b>Laptop</b>")),
 			("invitation", invitation(to, "grace@example.com")),
