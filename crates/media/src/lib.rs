@@ -1,10 +1,15 @@
 //! Captures, encodes, decodes and shows the screen. Frames stay on the GPU all the way.
 //! Only Windows so far.
 
+mod changes;
+#[cfg(not(target_os = "macos"))]
+pub mod vulkan;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
 pub use windows::*;
+
+pub use changes::{Area, Changes};
 
 /// What a video stream looks like. H.264 needs even sizes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

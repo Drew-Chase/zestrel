@@ -29,3 +29,6 @@ windows = { version = "0.62", features = [
 
 [dev-dependencies]
 tracing-subscriber.workspace = true
+
+[build-dependencies]
+naga = { version = "31", features = ["wgsl-in", "spv-out"] }

@@ -9,6 +9,7 @@ use windows::Win32::System::StationsAndDesktops::*;
 use windows::core::Interface;
 
 use super::gpu::Gpu;
+use crate::{Area, Changes};
 
 /// A monitor that shows a part of the desktop.
 #[derive(Clone)]
@@ -115,7 +116,8 @@ pub struct Capture {
 }
 
 pub struct Change {
-    pub picture: bool,
+    /// The areas that are new. Empty when only the pointer moved.
+    pub picture: Changes,
     pub pointer: Option<CapturedPointer>,
 }
 
@@ -138,7 +140,7 @@ impl Capture {
         let raw = if turned { (size.1, size.0) } else { size };
         let uses = D3D11_BIND_FLAG(D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0);
         Ok(Self {
-            copy: gpu.texture(raw, DXGI_FORMAT_B8G8R8A8_UNORM, uses)?,
+            copy: gpu.shared_texture(raw, DXGI_FORMAT_B8G8R8A8_UNORM, uses)?,
             gpu,
             duplication,
             rotation: description.Rotation,
@@ -156,6 +158,22 @@ impl Capture {
         self.size
     }
 
+    /// The card that shows this monitor, for encoding.
+    pub fn vulkan(&self) -> Result<crate::vulkan::Gpu> {
+        let luid = unsafe { self.gpu.adapter()?.GetDesc()? }.AdapterLuid;
+        let mut card = [0; 8];
+        card[..4].copy_from_slice(&luid.LowPart.to_ne_bytes());
+        card[4..].copy_from_slice(&luid.HighPart.to_ne_bytes());
+        crate::vulkan::Gpu::find(Some(card))
+    }
+
+    /// The picture for the encoder. It is always the newest one, so asking once is enough.
+    pub fn shared(&self, gpu: &crate::vulkan::Gpu) -> Result<crate::vulkan::Image> {
+        let handle = unsafe { self.copy.cast::<IDXGIResource>()?.GetSharedHandle()? };
+        let turns = (self.rotation.0 - 1).max(0) as u32;
+        crate::vulkan::Image::from_direct3d(gpu, handle.0 as isize, self.size.0, self.size.1, turns)
+    }
+
     /// The last picture, once there was one.
     pub fn picture(&self) -> Option<Grab> {
         self.has_picture.then(|| Grab {
@@ -170,7 +188,7 @@ impl Capture {
         let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
         let mut resource = None;
         let nothing = Change {
-            picture: false,
+            picture: Changes::default(),
             pointer: None,
         };
         unsafe {
@@ -186,10 +204,27 @@ impl Capture {
     }
 
     unsafe fn take(&mut self, info: &DXGI_OUTDUPL_FRAME_INFO, resource: Option<IDXGIResource>) -> Result<Change> {
-        let picture = info.LastPresentTime != 0;
-        if picture {
+        let mut picture = Changes::default();
+        if info.LastPresentTime != 0 {
             let texture: ID3D11Texture2D = resource.context("no picture")?.cast()?;
-            unsafe { self.gpu.context.CopyResource(&self.copy, &texture) };
+            picture = match self.has_picture {
+                true => unsafe { self.changes(info)? },
+                false => Changes::everything(self.size.0, self.size.1),
+            };
+            for area in picture.areas() {
+                let from = D3D11_BOX {
+                    left: area.left,
+                    top: area.top,
+                    front: 0,
+                    right: area.right,
+                    bottom: area.bottom,
+                    back: 1,
+                };
+                let (x, y) = (area.left, area.top);
+                let context = &self.gpu.context;
+                unsafe { context.CopySubresourceRegion(&self.copy, 0, x, y, 0, &texture, 0, Some(&from)) };
+            }
+            self.gpu.finish()?;
             self.has_picture = true;
         }
         let pointer = match info.LastMouseUpdateTime {
@@ -203,6 +238,40 @@ impl Capture {
             }),
         };
         Ok(Change { picture, pointer })
+    }
+
+    /// Windows lists areas with new contents, and areas that were moved here from elsewhere, for example by scrolling.
+    unsafe fn changes(&self, info: &DXGI_OUTDUPL_FRAME_INFO) -> Result<Changes> {
+        let mut changes = Changes::default();
+        let size = info.TotalMetadataBufferSize as usize;
+        let mut add = |area: RECT| {
+            let limit = |at: i32, end: u32| at.clamp(0, end as i32) as u32;
+            changes.add(Area {
+                left: limit(area.left, self.size.0),
+                top: limit(area.top, self.size.1),
+                right: limit(area.right, self.size.0),
+                bottom: limit(area.bottom, self.size.1),
+            });
+        };
+        if size == 0 {
+            return Ok(Changes::everything(self.size.0, self.size.1));
+        }
+        unsafe {
+            let mut moved = vec![DXGI_OUTDUPL_MOVE_RECT::default(); size / size_of::<DXGI_OUTDUPL_MOVE_RECT>() + 1];
+            let mut used = 0;
+            let bytes = size_of_val(moved.as_slice()) as u32;
+            self.duplication
+                .GetFrameMoveRects(bytes, moved.as_mut_ptr(), &mut used)?;
+            let count = used as usize / size_of::<DXGI_OUTDUPL_MOVE_RECT>();
+            moved.iter().take(count).for_each(|area| add(area.DestinationRect));
+            let mut dirty = vec![RECT::default(); size / size_of::<RECT>() + 1];
+            let bytes = size_of_val(dirty.as_slice()) as u32;
+            self.duplication
+                .GetFrameDirtyRects(bytes, dirty.as_mut_ptr(), &mut used)?;
+            let count = used as usize / size_of::<RECT>();
+            dirty.iter().take(count).for_each(|area| add(*area));
+        }
+        Ok(changes)
     }
 
     unsafe fn shape(&self, size: u32) -> Result<Option<PointerShape>> {
