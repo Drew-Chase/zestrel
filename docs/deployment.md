@@ -40,7 +40,7 @@ RELAY_ACCESS_TOKEN=THE_TOKEN
 SMTP_HOST=smtp.example.com
 SMTP_USERNAME=USERNAME
 SMTP_PASSWORD=PASSWORD
-MAIL_FROM=Zestrel <noreply@zestrel.app>
+MAIL_FROM="Zestrel <noreply@zestrel.app>"
 ```
 
 Create the MySQL database and user in aaPanel first. In `DATABASE_URL`, characters like `@`, `/` and `#` in the password
