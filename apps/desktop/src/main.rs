@@ -1,10 +1,13 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 use gpui_kit::{
-    App, AppContext, Context, IntoElement, ParentElement, Render, Styled, TaskExt, TitlebarOptions, Window,
-    WindowOptions, div,
+    App, AppContext, Bounds, Context, IntoElement, ParentElement, Pixels, Render, Size, Styled, TaskExt,
+    TitlebarOptions, Window, WindowBounds, WindowOptions, div, px, size,
 };
 use zestrel_brand::{APP_ID, NAME};
+
+const START_SIZE: Size<Pixels> = size(px(1280.), px(720.));
+const MIN_SIZE: Size<Pixels> = size(px(800.), px(600.));
 
 struct Home;
 
@@ -42,6 +45,8 @@ fn main() {
 
 fn open_home(cx: &mut App) {
     let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, START_SIZE, cx))),
+        window_min_size: Some(MIN_SIZE),
         app_id: Some(APP_ID.to_owned()),
         titlebar: Some(TitlebarOptions {
             title: Some(NAME.into()),
