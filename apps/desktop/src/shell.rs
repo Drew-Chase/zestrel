@@ -69,6 +69,9 @@ impl Shell {
     pub(crate) fn open(&mut self, page: Page, cx: &mut Context<Self>) {
         self.page = page;
         self.forget_problem();
+        if let Some(online) = self.online().filter(|_| page == Page::Settings) {
+            online.security.update(cx, |security, cx| security.refresh(cx));
+        }
         cx.notify();
     }
 

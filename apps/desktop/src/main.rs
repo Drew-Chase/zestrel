@@ -8,6 +8,7 @@ mod friends;
 mod identity;
 mod online;
 mod pages;
+mod security;
 mod settings;
 mod shell;
 mod sign_in;

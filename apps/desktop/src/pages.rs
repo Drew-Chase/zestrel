@@ -2,7 +2,7 @@ use gpui_kit::{
     AppContext, Context, InteractiveElement, IntoElement, ParentElement, Role, StatefulInteractiveElement, Styled,
     TestSupportExt, Toggled, div, img, prelude::FluentBuilder, px, rgba,
 };
-use zestrel_brand::NAME;
+use zestrel_brand::{MAKER, NAME};
 
 use crate::controls::{card, card_title, heading, lead, note, page, small_button};
 use crate::shell::Shell;
@@ -79,6 +79,7 @@ impl Shell {
             .pt(px(if is_roomy { 36. } else { 12. }))
             .child(heading("Settings", is_roomy))
             .children(account)
+            .children(self.online().map(|online| online.security.clone()))
             .child(
                 card()
                     .flex_none()
@@ -100,7 +101,7 @@ impl Shell {
                     .flex_none()
                     .max_w(px(580.))
                     .child(card_title(format!("{NAME} {}", env!("CARGO_PKG_VERSION"))))
-                    .child(note("In early development")),
+                    .child(note(format!("{MAKER}, in early development"))),
             )
     }
 

@@ -7,7 +7,7 @@ use gpui_kit::{
 };
 use uuid::Uuid;
 use zestrel_client::{Computer, Result};
-use zestrel_protocol::{MIN_PASSWORD_LENGTH, Session};
+use zestrel_protocol::{CodeNeeded, CodeSource, LoginCode, MIN_PASSWORD_LENGTH, Session};
 
 use crate::controls::{card, field, heading, labeled, main_button, note, problem, text_button};
 use crate::identity::Identity;
@@ -23,6 +23,8 @@ enum Form {
     Confirm(Uuid),
     /// The code that allows a new password.
     Reset(Uuid),
+    /// The code that a sign-in from a new place needs.
+    SecondStep(CodeNeeded),
 }
 
 /// What a request led to.
@@ -81,7 +83,7 @@ impl SignIn {
                 .update(cx, |password, cx| password.set_value("", window, cx));
         }
         let first = match form {
-            Form::Confirm(_) | Form::Reset(_) => &self.code,
+            Form::Confirm(_) | Form::Reset(_) | Form::SecondStep(_) => &self.code,
             Form::SignIn | Form::SignUp | Form::Forgot => &self.email,
         };
         first.update(cx, |input, cx| input.focus(window, cx));
@@ -95,7 +97,11 @@ impl SignIn {
         let code: String = self.code.read(cx).value().split_whitespace().collect();
         let computer = self.identity.computer.clone();
         match self.form {
-            Form::SignIn => self.run(sign_in(email, password, computer), window, cx),
+            Form::SignIn => self.run(sign_in(email, password, None, computer), window, cx),
+            Form::SecondStep(CodeNeeded { id, .. }) => {
+                let code = Some(LoginCode { id, code });
+                self.run(sign_in(email, password, code, computer), window, cx);
+            }
             Form::SignUp | Form::Forgot => self.send_code(window, cx),
             Form::Confirm(id) => {
                 let confirm = request(move |client| async move { client.verify(id, &code, &email, &computer).await });
@@ -107,7 +113,7 @@ impl SignIn {
                 let work = async {
                     reset.await?;
                     // The code is used up, so continue from the other form if this fails.
-                    Ok(sign_in(email, password, computer)
+                    Ok(sign_in(email, password, None, computer)
                         .await
                         .unwrap_or(Step::Show(Form::SignIn)))
                 };
@@ -125,6 +131,12 @@ impl SignIn {
                 let register = request(move |client| async move { client.register(&email, &password).await });
                 let work = async { Ok(Step::Show(Form::Confirm(register.await?))) };
                 self.run(work, window, cx);
+            }
+            // Signing in again without a code sends another one.
+            Form::SecondStep(_) => {
+                let password = self.password.read(cx).value().to_string();
+                let computer = self.identity.computer.clone();
+                self.run(sign_in(email, password, None, computer), window, cx);
             }
             Form::SignIn | Form::Forgot | Form::Reset(_) => {
                 let forgot = request(move |client| async move { client.forgot(&email).await });
@@ -174,9 +186,12 @@ impl SignIn {
     }
 }
 
-async fn sign_in(email: String, password: String, computer: Computer) -> Result<Step> {
-    let login = request(move |client| async move { client.login(&email, &password, &computer).await });
-    login.await.map(Step::SignedIn)
+async fn sign_in(email: String, password: String, code: Option<LoginCode>, computer: Computer) -> Result<Step> {
+    let login = request(move |client| async move { client.login(&email, &password, code, &computer).await });
+    Ok(match login.await? {
+        zestrel_client::SignIn::Done(session) => Step::SignedIn(session),
+        zestrel_client::SignIn::CodeNeeded(needed) => Step::Show(Form::SecondStep(needed)),
+    })
 }
 
 impl Render for SignIn {
@@ -209,8 +224,23 @@ impl Render for SignIn {
                 ),
                 "Change password",
             ),
+            Form::SecondStep(needed) => (
+                "Is this you?",
+                match needed.source {
+                    CodeSource::Email => format!(
+                        "You haven't signed in from here lately, so we sent a code to {}.",
+                        email.trim()
+                    ),
+                    CodeSource::Authenticator => "You haven't signed in from here lately. Enter the code from your \
+                                                  authenticator app, or a recovery code."
+                        .to_owned(),
+                    CodeSource::Unknown => "This sign-in needs a code. Update Zestrel if you can't find it.".to_owned(),
+                },
+                "Sign in",
+            ),
         };
-        let has_code = matches!(form, Form::Confirm(_) | Form::Reset(_));
+        let has_code = matches!(form, Form::Confirm(_) | Form::Reset(_) | Form::SecondStep(_));
+
         let has_password = matches!(form, Form::SignIn | Form::SignUp | Form::Reset(_));
         let is_new_password = has_password && form != Form::SignIn;
         let password_type = match is_new_password {
@@ -228,7 +258,10 @@ impl Render for SignIn {
                     .child(self.way_to(Form::Forgot, "Forgot your password?", cx)),
                 Form::SignUp => ways.child(self.way_to(Form::SignIn, "I already have an account", cx)),
                 Form::Forgot => ways.child(self.way_to(Form::SignIn, "Back to sign in", cx)),
-                Form::Confirm(_) | Form::Reset(_) => ways
+                Form::SecondStep(needed) if needed.source != CodeSource::Email => {
+                    ways.child(self.way_to(Form::SignIn, "Back to sign in", cx))
+                }
+                Form::Confirm(_) | Form::Reset(_) | Form::SecondStep(_) => ways
                     .child(
                         text_button("again", "Send another code")
                             .on_click(cx.listener(|this, _, window, cx| this.send_code(window, cx)))

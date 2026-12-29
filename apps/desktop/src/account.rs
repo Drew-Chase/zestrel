@@ -10,6 +10,7 @@ use zestrel_protocol::{Device, Overview, Session};
 
 use crate::identity::Identity;
 use crate::online::{request, stay_online};
+use crate::security::SecurityCard;
 use crate::shell::{Page, Shell};
 use crate::sign_in::{SignIn, SignedIn};
 
@@ -31,6 +32,7 @@ pub struct Online {
     pub renaming: Option<Renaming>,
     /// The address of the friend to invite.
     pub invited: Entity<InputState>,
+    pub security: Entity<SecurityCard>,
     /// The computer or friend whose removal needs a second click.
     pub removing: Option<Uuid>,
     pub problem: Option<SharedString>,
@@ -101,10 +103,12 @@ impl Shell {
                 shell.invite(window, cx);
             }
         });
+        let security = cx.new(|cx| SecurityCard::new(session.token.clone(), window, cx));
         self.account = Account::SignedIn(Box::new(Online {
             session,
             overview: None,
             invited,
+            security,
             is_connected: false,
             renaming: None,
             removing: None,
@@ -360,14 +364,18 @@ fn sort(devices: &mut [Device], this_computer: Uuid) {
 }
 
 pub fn last_seen(seconds_ago: i64) -> String {
-    let (amount, unit) = match seconds_ago {
-        ..60 => return "Last seen just now".to_owned(),
-        60..3600 => (seconds_ago / 60, "minute"),
-        3600..86400 => (seconds_ago / 3600, "hour"),
-        _ => (seconds_ago / 86400, "day"),
+    format!("Last seen {}", ago(seconds_ago))
+}
+
+pub fn ago(seconds: i64) -> String {
+    let (amount, unit) = match seconds {
+        ..60 => return "just now".to_owned(),
+        60..3600 => (seconds / 60, "minute"),
+        3600..86400 => (seconds / 3600, "hour"),
+        _ => (seconds / 86400, "day"),
     };
     let plural = if amount == 1 { "" } else { "s" };
-    format!("Last seen {amount} {unit}{plural} ago")
+    format!("{amount} {unit}{plural} ago")
 }
 
 #[cfg(test)]
