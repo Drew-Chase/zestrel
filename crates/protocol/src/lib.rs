@@ -157,6 +157,50 @@ pub struct Device {
     pub address: Option<String>,
     /// In seconds since 1970.
     pub last_seen: i64,
+    /// The friends who may use it, by account.
+    pub shared_with: Vec<Uuid>,
+}
+
+/// A friend's computer that this account may use.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharedDevice {
+    pub id: Uuid,
+    /// The friend's email address.
+    pub owner: String,
+    pub name: String,
+    pub system: System,
+    pub online: bool,
+    /// In seconds since 1970.
+    pub last_seen: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Friend {
+    pub id: Uuid,
+    pub email: String,
+}
+
+/// An invitation that waits for an answer, with the address of the other side.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FriendRequest {
+    pub id: Uuid,
+    pub email: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Invite {
+    pub email: String,
+}
+
+/// Everything the app shows about an account.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Overview {
+    pub devices: Vec<Device>,
+    /// What friends share with this account.
+    pub shared: Vec<SharedDevice>,
+    pub friends: Vec<Friend>,
+    pub received: Vec<FriendRequest>,
+    pub sent: Vec<FriendRequest>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -168,8 +212,8 @@ pub struct Rename {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerMessage {
-    /// Every computer of the account. Sent at first and after each change.
-    Devices { devices: Vec<Device> },
+    /// Sent at first and after each change.
+    Overview(Overview),
     /// The token stopped working.
     SignedOut,
     /// One that this version doesn't know yet.

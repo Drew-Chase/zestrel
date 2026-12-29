@@ -11,7 +11,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use uuid::Uuid;
 use zestrel_protocol::{
-    Challenge, CodeSent, DeviceProof, Failure, Forgot, Login, Register, Rename, Reset, Session, System, Verify,
+    Challenge, CodeSent, DeviceProof, Failure, Forgot, Invite, Login, Register, Rename, Reset, Session, System, Verify,
     proof_message,
 };
 
@@ -120,6 +120,33 @@ impl Client {
 
     pub async fn remove(&self, token: &str, device: Uuid) -> Result<()> {
         finish(self.signed_in(Method::DELETE, &format!("devices/{device}"), token)).await
+    }
+
+    /// Asks someone to be friends, by email. Works the same whether or not they have an account.
+    pub async fn invite(&self, token: &str, email: &str) -> Result<()> {
+        let body = Invite {
+            email: email.to_owned(),
+        };
+        finish(self.signed_in(Method::POST, "friends", token).json(&body)).await
+    }
+
+    pub async fn unfriend(&self, token: &str, friend: Uuid) -> Result<()> {
+        finish(self.signed_in(Method::DELETE, &format!("friends/{friend}"), token)).await
+    }
+
+    pub async fn accept(&self, token: &str, request: Uuid) -> Result<()> {
+        finish(self.signed_in(Method::PUT, &format!("friend-requests/{request}"), token)).await
+    }
+
+    /// Declines a received invitation, or takes back a sent one.
+    pub async fn dismiss(&self, token: &str, request: Uuid) -> Result<()> {
+        finish(self.signed_in(Method::DELETE, &format!("friend-requests/{request}"), token)).await
+    }
+
+    /// Lets a friend use one of this account's computers, or stops that.
+    pub async fn share(&self, token: &str, device: Uuid, friend: Uuid, is_shared: bool) -> Result<()> {
+        let method = if is_shared { Method::PUT } else { Method::DELETE };
+        finish(self.signed_in(method, &format!("devices/{device}/friends/{friend}"), token)).await
     }
 
     async fn prove(&self, email: &str, computer: &Computer) -> Result<DeviceProof> {

@@ -1,6 +1,6 @@
 // Which computers are connected right now. Kept in memory, so there can only be one API process.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
-	/// The account's list of computers is no longer the same.
+	/// Something about the account or its friends is no longer the same.
 	Changed,
 	/// The computer signed out or was removed.
 	SignedOut,
@@ -25,6 +25,29 @@ struct Connection {
 struct Connected {
 	last_number: u64,
 	users: HashMap<Uuid, HashMap<Uuid, Connection>>,
+	/// Whose changes each connected account wants to hear about, and the same the other way around.
+	watching: HashMap<Uuid, HashSet<Uuid>>,
+	watchers: HashMap<Uuid, HashSet<Uuid>>,
+}
+
+impl Connected {
+	fn watch(&mut self, user: Uuid, friends: HashSet<Uuid>) {
+		for friend in self.watching.remove(&user).unwrap_or_default() {
+			if let Some(watchers) = self.watchers.get_mut(&friend) {
+				watchers.remove(&user);
+				if watchers.is_empty() {
+					self.watchers.remove(&friend);
+				}
+			}
+		}
+		if friends.is_empty() {
+			return;
+		}
+		for friend in &friends {
+			self.watchers.entry(*friend).or_default().insert(user);
+		}
+		self.watching.insert(user, friends);
+	}
 }
 
 #[derive(Clone, Default)]
@@ -65,10 +88,22 @@ impl Presence {
 			.is_some_and(|devices| devices.contains_key(&device))
 	}
 
-	/// Tells every connected computer of an account to look again.
+	/// Tells every connected computer of an account and of its friends to look again.
 	pub fn changed(&self, user: Uuid) {
-		for connection in self.lock().users.get(&user).into_iter().flat_map(HashMap::values) {
-			let _ = connection.events.send(Event::Changed);
+		let connected = self.lock();
+		let watchers = connected.watchers.get(&user).into_iter().flatten();
+		for account in watchers.chain([&user]) {
+			for connection in connected.users.get(account).into_iter().flat_map(HashMap::values) {
+				let _ = connection.events.send(Event::Changed);
+			}
+		}
+	}
+
+	/// Lets a connected account hear about its friends' changes, until it disconnects or this is called again.
+	pub fn watch(&self, user: Uuid, friends: HashSet<Uuid>) {
+		let mut connected = self.lock();
+		if connected.users.contains_key(&user) {
+			connected.watch(user, friends);
 		}
 	}
 
@@ -108,6 +143,7 @@ impl Drop for Online {
 			devices.remove(&self.device);
 			if devices.is_empty() {
 				connected.users.remove(&self.user);
+				connected.watch(self.user, HashSet::new());
 			}
 		}
 		self.presence.changed(self.user);
@@ -131,6 +167,31 @@ mod tests {
 		drop(new);
 		assert!(!presence.is_online(user, device));
 		assert!(presence.lock().users.is_empty());
+	}
+
+	#[test]
+	fn friends_hear_until_they_leave() {
+		let presence = Presence::default();
+		let (ada, bob) = (Uuid::new_v4(), Uuid::new_v4());
+		// Accounts that aren't connected are not remembered.
+		presence.watch(ada, HashSet::from([bob]));
+		assert!(presence.lock().watchers.is_empty());
+
+		let (mine, mut events) = presence.connect(ada, Uuid::new_v4());
+		events.try_recv().unwrap();
+		presence.watch(ada, HashSet::from([bob]));
+		let theirs = presence.connect(bob, Uuid::new_v4());
+		assert_eq!(events.try_recv().unwrap(), Event::Changed);
+		drop(theirs);
+		assert_eq!(events.try_recv().unwrap(), Event::Changed);
+		presence.watch(ada, HashSet::new());
+		presence.changed(bob);
+		assert!(events.try_recv().is_err());
+
+		presence.watch(ada, HashSet::from([bob]));
+		drop(mine);
+		let connected = presence.lock();
+		assert!(connected.watchers.is_empty() && connected.watching.is_empty());
 	}
 
 	#[test]

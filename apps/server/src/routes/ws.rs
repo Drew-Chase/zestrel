@@ -1,5 +1,5 @@
-// The connection every signed-in computer keeps open. It is what makes a computer online, and it brings the list of
-// computers whenever that changes.
+// The connection every signed-in computer keeps open. It is what makes a computer online, and it brings the
+// account's computers and friends whenever something about them changes.
 
 use std::time::{Duration, Instant};
 
@@ -12,10 +12,10 @@ use tokio::time::interval;
 use tracing::*;
 use zestrel_protocol::ServerMessage;
 
-use crate::util::devices;
 use crate::util::limits::client_address;
 use crate::util::presence::{Event, Presence};
 use crate::util::session::SignedIn;
+use crate::util::{devices, friends};
 
 const PING_EVERY: Duration = Duration::from_secs(20);
 /// A computer that lost its network doesn't say goodbye.
@@ -60,6 +60,7 @@ async fn serve(
 		.aggregate_continuations()
 		.max_continuation_size(MAX_MESSAGE);
 	let mut ping = interval(PING_EVERY);
+	let mut last_sent = None;
 	let mut last_heard = Instant::now();
 	loop {
 		tokio::select! {
@@ -72,13 +73,16 @@ async fn serve(
 				let message = match event {
 					Event::Replaced => return Some(CloseCode::Policy.into()),
 					Event::SignedOut => ServerMessage::SignedOut,
-					Event::Changed => match devices::list(pool, presence, signed_in.user_id).await {
-						Ok(devices) if devices.iter().any(|device| device.id == signed_in.device_id) => {
-							ServerMessage::Devices { devices }
+					Event::Changed => match friends::overview(pool, presence, signed_in).await {
+						// Friends' changes are announced even when they show nothing new here.
+						Ok(overview) if last_sent.as_ref() == Some(&overview) => continue,
+						Ok(overview) if overview.devices.iter().any(|device| device.id == signed_in.device_id) => {
+							last_sent = Some(overview.clone());
+							ServerMessage::Overview(overview)
 						}
 						Ok(_) => ServerMessage::SignedOut,
 						Err(e) => {
-							error!("the list of computers could not be read: {e}");
+							error!("the account could not be read: {e}");
 							return Some(CloseCode::Error.into());
 						}
 					},

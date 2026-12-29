@@ -3,6 +3,7 @@ pub(crate) mod config;
 pub(crate) mod db;
 pub(crate) mod device_key;
 pub(crate) mod devices;
+pub(crate) mod friends;
 pub(crate) mod http_error;
 pub(crate) mod limits;
 pub(crate) mod logging;

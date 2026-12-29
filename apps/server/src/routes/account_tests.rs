@@ -13,18 +13,18 @@ use zestrel_protocol::{Device, Session};
 use crate::Services;
 use crate::util::mail::{Mail, Mailer};
 
-const EMAIL: &str = "ada@example.com";
-const PASSWORD: &str = "correct horse";
+pub(super) const EMAIL: &str = "ada@example.com";
+pub(super) const PASSWORD: &str = "correct horse";
 
-struct Server {
-	client: Client,
+pub(super) struct Server {
+	pub(super) client: Client,
 	address: String,
 	outbox: Arc<Mutex<Vec<Mail>>>,
 	pool: MySqlPool,
 }
 
 impl Server {
-	async fn start(pool: MySqlPool) -> Self {
+	pub(super) async fn start(pool: MySqlPool) -> Self {
 		let outbox = Arc::<Mutex<Vec<Mail>>>::default();
 		let services = Services::new(pool.clone(), Mailer::Outbox(outbox.clone()));
 		let server = HttpServer::new(move || App::new().configure(|cfg| services.register(cfg)))
@@ -42,7 +42,7 @@ impl Server {
 		}
 	}
 
-	async fn mail(&self, count: usize) -> Vec<Mail> {
+	pub(super) async fn mail(&self, count: usize) -> Vec<Mail> {
 		for _ in 0..100 {
 			let sent = self.outbox.lock().unwrap().clone();
 			if sent.len() >= count {
@@ -64,14 +64,14 @@ impl Server {
 		sqlx::query("DELETE FROM attempts").execute(&self.pool).await.unwrap();
 	}
 
-	async fn sign_up(&self, email: &str, computer: &Computer) -> Session {
+	pub(super) async fn sign_up(&self, email: &str, computer: &Computer) -> Session {
 		let count = self.outbox.lock().unwrap().len();
 		let id = self.client.register(email, PASSWORD).await.unwrap();
 		let code = self.last_code(count + 1).await;
 		self.client.verify(id, &code, email, computer).await.unwrap()
 	}
 
-	fn listen(&self, session: &Session) -> UnboundedReceiver<Live> {
+	pub(super) fn listen(&self, session: &Session) -> UnboundedReceiver<Live> {
 		let (sender, receiver) = unbounded_channel();
 		let (client, token) = (self.client.clone(), session.token.clone());
 		tokio::spawn(async move { client.stay_online(&token, sender).await });
@@ -79,7 +79,7 @@ impl Server {
 	}
 }
 
-fn computer(name: &str) -> Computer {
+pub(super) fn computer(name: &str) -> Computer {
 	Computer {
 		name: name.to_string(),
 		key: SecretKey::generate(),
@@ -94,7 +94,7 @@ async fn next_list(live: &mut UnboundedReceiver<Live>, wanted: impl Fn(&[Device]
 	let search = async {
 		loop {
 			match live.recv().await.expect("still connected") {
-				Live::Devices(devices) if wanted(&devices) => return devices,
+				Live::Overview(overview) if wanted(&overview.devices) => return overview.devices,
 				Live::SignedOut => panic!("signed out"),
 				_ => {}
 			}
@@ -105,14 +105,14 @@ async fn next_list(live: &mut UnboundedReceiver<Live>, wanted: impl Fn(&[Device]
 		.expect("the list should arrive")
 }
 
-async fn signed_out(live: &mut UnboundedReceiver<Live>) {
+pub(super) async fn signed_out(live: &mut UnboundedReceiver<Live>) {
 	let search = async { while live.recv().await.expect("it should say so") != Live::SignedOut {} };
 	actix_web::rt::time::timeout(Duration::from_secs(5), search)
 		.await
 		.expect("should be signed out");
 }
 
-fn refused<T>(result: Result<T, Error>, part: &str) {
+pub(super) fn refused<T>(result: Result<T, Error>, part: &str) {
 	match result {
 		Err(Error::Refused(message)) => assert!(message.contains(part), "{message}"),
 		Err(other) => panic!("{other:?}"),

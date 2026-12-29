@@ -92,6 +92,7 @@ pub fn clean_name(name: &str) -> String {
 	if name.is_empty() { "Computer".to_string() } else { name }
 }
 
+/// Without `shared_with`, which [`friends::overview`](crate::util::friends::overview) adds.
 pub async fn list(pool: &MySqlPool, presence: &Presence, user: Uuid) -> Result<Vec<Device>> {
 	#[derive(sqlx::FromRow)]
 	struct Row {
@@ -117,6 +118,7 @@ pub async fn list(pool: &MySqlPool, presence: &Presence, user: Uuid) -> Result<V
 		key: data_encoding::HEXLOWER.encode(&row.public_key),
 		address: row.address,
 		last_seen: row.last_seen,
+		shared_with: Vec::new(),
 	});
 	Ok(devices.collect())
 }

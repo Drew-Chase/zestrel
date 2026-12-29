@@ -14,6 +14,8 @@ const SENDS_PER_HOUR: i64 = 5;
 const SENDS_PER_DAY: i64 = 10;
 const SENDS_PER_IP_HOUR: i64 = 20;
 
+const INVITES_PER_DAY: i64 = 20;
+
 /// From one place. A stranger guessing somewhere else doesn't lock the owner out until the limit below.
 const LOGINS_PER_EMAIL_AND_IP_HOUR: i64 = 10;
 const LOGINS_PER_EMAIL_HOUR: i64 = 100;
@@ -49,6 +51,24 @@ pub async fn check_send(pool: &MySqlPool, email: &str, ip: &str) -> Result<()> {
 	// Asking again too early doesn't make the wait longer.
 	forget(pool, id).await?;
 	Err(Error::TooManyRequests(refusal.to_string()))
+}
+
+/// Counts an invitation, which sends an email to someone who may not know the sender.
+pub async fn check_invite(pool: &MySqlPool, sender: &str, ip: &str) -> Result<()> {
+	let id = record(pool, "invite", sender, ip).await?;
+	let today: i64 = sqlx::query_scalar(
+		"SELECT COUNT(*) FROM attempts WHERE kind = 'invite' AND email = ? AND created_at > NOW(3) - INTERVAL 1 DAY",
+	)
+	.bind(sender)
+	.fetch_one(pool)
+	.await?;
+	if today > INVITES_PER_DAY {
+		forget(pool, id).await?;
+		return Err(Error::TooManyRequests(
+			"You've invited a lot of people today. Try again tomorrow.".to_string(),
+		));
+	}
+	Ok(())
 }
 
 /// Counts a password guess before it is checked. Call [`login_succeeded`] when it was right.

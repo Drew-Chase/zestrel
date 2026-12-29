@@ -14,16 +14,6 @@ async fn me(signed_in: SignedIn) -> impl Responder {
 	HttpResponse::Ok().json(Account { email: signed_in.email })
 }
 
-/// GET /api/devices
-#[get("/devices")]
-async fn list(
-	signed_in: SignedIn,
-	pool: web::Data<MySqlPool>,
-	presence: web::Data<Presence>,
-) -> Result<impl Responder> {
-	Ok(HttpResponse::Ok().json(devices::list(&pool, &presence, signed_in.user_id).await?))
-}
-
 /// PATCH /api/devices/{id}
 #[patch("/devices/{id}")]
 async fn rename(
@@ -56,5 +46,5 @@ async fn remove(
 }
 
 pub fn configure(cfg: &mut web::ServiceConfig) {
-	cfg.service(me).service(list).service(rename).service(remove);
+	cfg.service(me).service(rename).service(remove);
 }

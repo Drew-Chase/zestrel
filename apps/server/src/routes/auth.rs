@@ -15,16 +15,6 @@ use crate::util::password;
 use crate::util::presence::Presence;
 use crate::util::session::{SignedIn, Token};
 
-fn address(email: &str) -> Result<String> {
-	let email = normalize_email(email);
-	if !mail::is_address(&email) {
-		return Err(Error::BadRequest(
-			"That doesn't look like an email address.".to_string(),
-		));
-	}
-	Ok(email)
-}
-
 async fn has_account(pool: &MySqlPool, email: &str) -> Result<bool> {
 	let found: Option<i32> = sqlx::query_scalar("SELECT 1 FROM users WHERE email = ?")
 		.bind(email)
@@ -50,7 +40,7 @@ async fn register(
 	mailer: web::Data<Mailer>,
 ) -> Result<impl Responder> {
 	let Register { email, password } = body.into_inner();
-	let email = address(&email)?;
+	let email = mail::address(&email)?;
 	password::check_strength(&password)?;
 	limits::check_send(&pool, &email, &client_group(&req)).await?;
 
@@ -198,7 +188,7 @@ async fn forgot(
 	pool: web::Data<MySqlPool>,
 	mailer: web::Data<Mailer>,
 ) -> Result<impl Responder> {
-	let email = address(&body.email)?;
+	let email = mail::address(&body.email)?;
 	limits::check_send(&pool, &email, &client_group(&req)).await?;
 	let code = codes::create(&pool, Purpose::Reset, &email, None).await?;
 	if has_account(&pool, &email).await? {

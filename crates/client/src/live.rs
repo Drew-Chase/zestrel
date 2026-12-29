@@ -7,7 +7,7 @@ use tokio_tungstenite::connect_async_with_config;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::{HeaderValue, StatusCode, header::AUTHORIZATION};
 use tokio_tungstenite::tungstenite::{Error as SocketError, Message};
-use zestrel_protocol::{Device, ServerMessage};
+use zestrel_protocol::{Overview, ServerMessage};
 
 use crate::Client;
 
@@ -19,8 +19,8 @@ const LONGEST_WAIT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Live {
-    Devices(Vec<Device>),
-    /// The list may be out of date until the next one arrives.
+    Overview(Overview),
+    /// The overview may be out of date until the next one arrives.
     Disconnected,
     /// The token doesn't work any more. Nothing follows.
     SignedOut,
@@ -36,7 +36,7 @@ enum Ended {
 }
 
 impl Client {
-    /// Keeps this computer online and reports the account's computers. Connects again by itself, and only ends when the
+    /// Keeps this computer online and reports the account's computers and friends. Connects again by itself, and only ends when the
     /// token stops working or nobody listens.
     pub async fn stay_online(&self, token: &str, listener: UnboundedSender<Live>) {
         let mut wait = FIRST_WAIT;
@@ -103,8 +103,8 @@ impl Client {
                 continue;
             };
             match serde_json::from_str(&text) {
-                Ok(ServerMessage::Devices { devices }) => {
-                    if listener.send(Live::Devices(devices)).is_err() {
+                Ok(ServerMessage::Overview(overview)) => {
+                    if listener.send(Live::Overview(overview)).is_err() {
                         return Ended::NobodyListens;
                     }
                 }
