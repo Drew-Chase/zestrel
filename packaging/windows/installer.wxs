@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- For companies that install programs with Windows' own tools. Does the same as installer.nsi. -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <!-- The upgrade code must never change, or new versions no longer replace old ones. -->
+  <Package Name="Zestrel" Manufacturer="Drew Chase" Version="$(var.Version)" UpgradeCode="EFC657B4-EE85-4F2E-9D8F-B9E7CFF36C9F" Scope="perMachine">
+    <SummaryInformation Description="Zestrel, a low-latency remote desktop" />
+    <!-- Previews of a version have the same number here, and still have to replace each other. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of Zestrel is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Property Id="REINSTALLMODE" Value="amus" />
+
+    <Icon Id="Zestrel.exe" SourceFile="$(var.Source)\icon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="Zestrel.exe" />
+    <Property Id="ARPURLINFOABOUT" Value="https://zestrel.app" />
+
+    <Property Id="INSTALLEDBY">
+      <RegistrySearch Root="HKLM" Key="Software\Zestrel" Name="InstalledBy" Type="raw" Bitness="always64" />
+    </Property>
+    <Launch Condition="Installed OR NOT (INSTALLEDBY = &quot;setup&quot;)" Message="Zestrel was installed with setup.exe. Update it with that, or remove it first." />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Zestrel" />
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+
+    <Feature Id="Main">
+      <Component Directory="INSTALLFOLDER">
+        <File Source="$(var.Source)\zestrel.exe" KeyPath="yes">
+          <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="Zestrel" Icon="Zestrel.exe" Advertise="yes" />
+        </File>
+        <RegistryValue Root="HKLM" Key="Software\Zestrel" Name="InstallPath" Type="string" Value="[INSTALLFOLDER]" />
+        <RegistryValue Root="HKLM" Key="Software\Zestrel" Name="InstalledBy" Type="string" Value="msi" />
+      </Component>
+      <Component Directory="INSTALLFOLDER">
+        <File Source="$(var.Source)\zestrel_service.exe" KeyPath="yes" />
+        <ServiceInstall Name="Zestrel" DisplayName="Zestrel" Description="Keeps Zestrel running, so this computer can be reached, and up to date." Type="ownProcess" Start="auto" ErrorControl="normal" />
+        <ServiceControl Id="Service" Name="Zestrel" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
+      </Component>
+      <Component Directory="INSTALLFOLDER">
+        <File Source="$(var.Source)\THIRD-PARTY-LICENSES.txt" />
+      </Component>
+      <Component Directory="INSTALLFOLDER">
+        <File Source="$(var.Source)\Figtree-OFL.txt" />
+      </Component>
+      <Component Directory="INSTALLFOLDER">
+        <File Source="$(var.Source)\Unbounded-OFL.txt" />
+      </Component>
+    </Feature>
+  </Package>
+</Wix>
