@@ -51,6 +51,8 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
   Pop $0
   nsExec::Exec 'taskkill /F /IM zestrel.exe'
   Pop $0
+  nsExec::Exec 'taskkill /F /IM zestrel_host.exe'
+  Pop $0
   Sleep 500
 !macroend
 
@@ -85,6 +87,7 @@ Section "Install"
   ClearErrors
   File "${SOURCE}\zestrel.exe"
   File "${SOURCE}\zestrel_service.exe"
+  File "${SOURCE}\zestrel_host.exe"
   File "${SOURCE}\THIRD-PARTY-LICENSES.txt"
   File "${SOURCE}\Figtree-OFL.txt"
   File "${SOURCE}\Unbounded-OFL.txt"
@@ -123,7 +126,11 @@ Section "Uninstall"
   !insertmacro StopEverything
   nsExec::Exec 'sc delete "${NAME}"'
   Pop $0
+  ; Undoes what an admin allowed, also outside of our own key.
+  nsExec::Exec '"$INSTDIR\zestrel_host.exe" --forget'
+  Pop $0
   Delete "$INSTDIR\zestrel.exe"
+  Delete "$INSTDIR\zestrel_host.exe"
   Delete "$INSTDIR\zestrel_service.exe"
   Delete "$INSTDIR\THIRD-PARTY-LICENSES.txt"
   Delete "$INSTDIR\Figtree-OFL.txt"

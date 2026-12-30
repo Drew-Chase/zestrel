@@ -38,6 +38,9 @@
         <ServiceControl Id="Service" Name="Zestrel" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
       </Component>
       <Component Directory="INSTALLFOLDER">
+        <File Id="HostProgram" Source="$(var.Source)\zestrel_host.exe" KeyPath="yes" />
+      </Component>
+      <Component Directory="INSTALLFOLDER">
         <File Source="$(var.Source)\THIRD-PARTY-LICENSES.txt" />
       </Component>
       <Component Directory="INSTALLFOLDER">
@@ -47,5 +50,11 @@
         <File Source="$(var.Source)\Unbounded-OFL.txt" />
       </Component>
     </Feature>
+
+    <!-- Undoes what an admin allowed, but not when a new version takes over. -->
+    <CustomAction Id="ForgetHost" FileRef="HostProgram" ExeCommand="--forget" Execute="deferred" Impersonate="no" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="ForgetHost" After="DeleteServices" Condition="REMOVE = &quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
   </Package>
 </Wix>

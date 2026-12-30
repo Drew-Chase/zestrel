@@ -4,6 +4,7 @@ $ErrorActionPreference = "Stop"
 $env:PSModulePath = [Environment]::GetEnvironmentVariable("PSModulePath", "Machine")
 $Installed = "$env:ProgramFiles\Zestrel"
 $Shortcut = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Zestrel.lnk"
+$Policies = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
 $Work = Join-Path $env:TEMP "zestrel-installer-test"
 $Address = "http://127.0.0.1:18765"
 $Setup = (Get-Item dist\*-setup.exe).FullName
@@ -30,10 +31,22 @@ function IsRunning { (Get-Service Zestrel -ErrorAction SilentlyContinue).Status 
 
 function AssertInstalled($By) {
     Assert (Test-Path "$Installed\zestrel.exe") "$By installed no program"
+    Assert (Test-Path "$Installed\zestrel_host.exe") "$By installed no system host"
     Assert (Test-Path $Shortcut) "$By made no shortcut in the start menu"
     Assert ((Get-ItemProperty HKLM:\Software\Zestrel).InstalledBy -eq $By) "$By didn't leave its name"
     WaitFor "the service of $By doesn't run" { IsRunning }
     Assert ((Get-CimInstance Win32_Service -Filter "Name='Zestrel'").StartMode -eq "Auto") "$By's service doesn't start by itself"
+}
+
+# As if an admin had allowed the system host, on a computer that didn't let services press Ctrl+Alt+Del.
+function AllowHost {
+    New-Item HKLM:\Software\Zestrel\Host -Force | Out-Null
+    New-ItemProperty HKLM:\Software\Zestrel\Host -Name AttentionBefore -PropertyType DWord -Value 0 -Force | Out-Null
+    New-ItemProperty $Policies -Name SoftwareSASGeneration -PropertyType DWord -Value 1 -Force | Out-Null
+}
+
+function AssertHostForgotten($By) {
+    Assert ((Get-ItemProperty $Policies).SoftwareSASGeneration -eq 0) "$By left Ctrl+Alt+Del to services"
 }
 
 function AssertRemoved($By) {
@@ -97,16 +110,22 @@ Assert ((Run $Setup "/S") -eq 0) "setup.exe failed"
 AssertInstalled "setup"
 Assert ((& "$Installed\zestrel.exe" --version | Out-String) -ne $null) "the program doesn't start"
 Assert ((Run msiexec "/i `"$Msi`" /qn /norestart") -ne 0) "the .msi installed over setup.exe"
+AllowHost
 TestUpdate "setup" $Setup "zestrel-v999.0.0-windows-x86_64-setup.exe"
+Assert (Test-Path HKLM:\Software\Zestrel\Host) "an update forgot the system host"
 Assert ((Run "$Installed\uninstall.exe" "/S") -eq 0) "uninstall.exe failed"
 AssertRemoved "setup"
+AssertHostForgotten "setup"
 Write-Host "setup.exe installs, updates and removes"
 
 Assert ((Run msiexec "/i `"$Msi`" /qn /norestart /l*v `"$Work\install.log`"") -eq 0) "the .msi failed"
 AssertInstalled "msi"
 Assert ((Run $Setup "/S") -ne 0) "setup.exe installed over the .msi"
+AllowHost
 cargo run --quiet --package packager -- msi "$Work\newer.msi"
 TestUpdate "msi" "$Work\newer.msi" "zestrel-v999.0.0-windows-x86_64-setup.msi"
+Assert (Test-Path HKLM:\Software\Zestrel\Host) "an update forgot the system host"
 Assert ((Run msiexec "/x `"$Work\newer.msi`" /qn /norestart") -eq 0) "the .msi couldn't be removed"
 AssertRemoved "msi"
+AssertHostForgotten "msi"
 Write-Host "The .msi installs, updates and removes"

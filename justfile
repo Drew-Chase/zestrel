@@ -116,10 +116,10 @@ speed *arguments:
 latency *arguments:
     $env:PATH = "$env:FFMPEG_DIR\bin;$env:PATH"; cargo run --release --manifest-path spikes/latency/Cargo.toml -- {{arguments}}
 
-[doc("Builds the release desktop app, on Windows with its service")]
+[doc("Builds the release desktop app, on Windows with its service and system host")]
 [group("package")]
 build:
-    cargo build --release --locked --package zestrel --package zestrel_service
+    cargo build --release --locked --package zestrel --package zestrel_service --package zestrel_host
 
 [doc("Installs what packaging needs. NSIS comes from https://nsis.sourceforge.io, WiX needs the .NET SDK")]
 [group("package")]

@@ -21,7 +21,12 @@ pub fn package(project: &Project, licenses: &Path, out: &Path) -> Result<()> {
     let staged = staged(project);
     files::empty_directory(&staged)?;
     files::copy_into(
-        &[program, project.program("zestrel_service")?, licenses.to_owned()],
+        &[
+            program,
+            project.program("zestrel_service")?,
+            project.program("zestrel_host")?,
+            licenses.to_owned(),
+        ],
         &staged,
     )?;
     files::copy_into(&fonts, &staged)?;
