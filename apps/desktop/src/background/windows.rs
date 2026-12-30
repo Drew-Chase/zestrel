@@ -154,8 +154,11 @@ pub fn start_with_system(is_wanted: bool) {
     let command = program
         .filter(|_| is_wanted && !has_service)
         .map(|program| format!(r#""{}" {QUIETLY}"#, program.display()));
-    let wish = is_wanted.then_some(YES).filter(|_| has_service);
-    let written = write(RUN, NAME, command.as_deref()).and_then(|()| write(&format!(r"Software\{NAME}"), WISH, wish));
+    let mut written = write(RUN, NAME, command.as_deref());
+    // Portable copies leave the wish for an installed one alone.
+    if has_service && written.is_ok() {
+        written = write(&format!(r"Software\{NAME}"), WISH, is_wanted.then_some(YES));
+    }
     if let Err(error) = written {
         tracing::warn!("Windows didn't remember whether to start the app: {error}");
     }

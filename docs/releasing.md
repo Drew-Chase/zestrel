@@ -56,7 +56,8 @@ again if it crashes. The installers aren't signed yet, so Windows warns about an
 the command `zestrel` into `~/.local/bin`, a `.desktop` file, an icon, and a systemd service of the user. The service
 starts with the desktop. `installer.sh --uninstall` removes it all and keeps the settings.
 
-**Portable** versions install nothing. They can still start when you sign in, if the settings say so.
+**Portable** versions install nothing. They only start when you sign in if you turn that on in the
+settings. That choice is their own, an installed copy keeps its own.
 
 ## Updates
 

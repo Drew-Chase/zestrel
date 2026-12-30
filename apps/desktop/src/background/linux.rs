@@ -250,7 +250,8 @@ pub fn start_with_system(is_wanted: bool) {
     let Some(folder) = BaseDirs::new().map(|folders| folders.config_dir().join("autostart")) else {
         return;
     };
-    let has_service = has_service();
+    // It starts the installed copy, which is no business of portable ones.
+    let has_service = has_service() && !zestrel_update::is_portable();
     if has_service {
         let wish = if is_wanted { "enable" } else { "disable" };
         std::thread::spawn(move || {

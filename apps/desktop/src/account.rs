@@ -119,7 +119,7 @@ impl Shell {
             }
         });
         #[cfg(not(target_os = "macos"))]
-        crate::background::start_with_system(self.settings.starts_with_system);
+        crate::background::start_with_system(self.settings.starts());
         self.account = Account::SignedIn(Box::new(Online {
             session,
             overview: None,

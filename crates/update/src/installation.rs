@@ -30,16 +30,21 @@ impl Installation {
     /// `None` when it can't be replaced.
     pub fn detect() -> Option<Self> {
         let program = std::env::current_exe().ok()?;
-        #[cfg(windows)]
-        if crate::service::installed_as(&program).is_some() {
-            return Some(Self::Managed);
-        }
-        if Some(&program) == home_program().as_ref() {
-            return Some(Self::Home(program));
+        if let Some(installed) = Self::installed(&program) {
+            return Some(installed);
         }
         let folder = program.parent()?;
         tempfile::tempfile_in(folder).ok()?;
         Some(Self::Portable(program))
+    }
+
+    /// `None` when no installer put this program here.
+    fn installed(program: &Path) -> Option<Self> {
+        #[cfg(windows)]
+        if crate::service::installed_as(program).is_some() {
+            return Some(Self::Managed);
+        }
+        home_program().filter(|home| home == program).map(Self::Home)
     }
 
     /// The program to start after an update.
@@ -69,6 +74,11 @@ impl Installation {
         }
         Ok(Next::Restart)
     }
+}
+
+/// Whether somebody just put this copy somewhere, even where it can't be replaced.
+pub fn is_portable() -> bool {
+    std::env::current_exe().is_ok_and(|program| Installation::installed(&program).is_none())
 }
 
 /// Cleans up after an update that replaced the running program.

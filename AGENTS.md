@@ -58,8 +58,9 @@ Key facts:
 - **Being reachable:** the app starts with `--background` when the user signs in (release builds only) and runs once
   (`apps/desktop/src/background`: event and tray on Windows; D-Bus name and StatusNotifierItem on Linux). Installed
   copies are started by the Windows service or a systemd user service, portable ones by the `Run` key or an autostart
-  file. Wayland can't hide windows, so on every system the main window really closes while
-  `Shell` lives on, and `shell::show_main_window` opens a new one. Text fields belong to a window, so `fill_window`
+  file, only if the user turns that on (`Settings::starts`). They never touch the choice of an installed copy.
+  Wayland can't hide windows, so on every system the main window really closes while `Shell` lives on, and
+  `shell::show_main_window` opens a new one. Text fields belong to a window, so `fill_window`
   makes them again. `indicator.rs` must always show who is connected: if it can't open, the session ends.
 - **Installing and updating:** see [docs/releasing.md](docs/releasing.md). `Installation::detect` in `crates/update` tells
   how a copy was installed. Everything rests on the signature over `SHA256SUMS.txt`: `crates/update/key.pub` is in every

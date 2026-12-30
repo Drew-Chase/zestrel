@@ -111,11 +111,11 @@ impl Shell {
                 .child(switch(
                     START_WITH_SYSTEM,
                     "In the background, so this computer can be reached".into(),
-                    self.settings.starts_with_system,
+                    self.settings.starts(),
                     |shell, _| {
-                        shell.settings.starts_with_system ^= true;
+                        shell.settings.switch_starts();
                         #[cfg(not(target_os = "macos"))]
-                        crate::background::start_with_system(shell.settings.starts_with_system);
+                        crate::background::start_with_system(shell.settings.starts());
                     },
                     cx,
                 ))

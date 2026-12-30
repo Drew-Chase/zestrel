@@ -21,7 +21,8 @@ Get it at [zestrel.app/download](https://zestrel.app/download/). What changed is
 curl -fsSL https://zestrel.app/install.sh | sh
 ```
 
-Both start Zestrel in the background when you sign in and keep it up to date. The portable versions need no installation.
+Both start Zestrel in the background when you sign in and keep it up to date. The portable versions need no installation
+and only start by themselves if you turn that on.
 [docs/releasing.md](docs/releasing.md) says what goes where, and how releases are made.
 
 ## Planned
