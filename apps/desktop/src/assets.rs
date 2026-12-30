@@ -14,7 +14,7 @@ pub const FRIENDS_ICON: &str = "friends.svg";
 pub const SETTINGS_ICON: &str = "settings.svg";
 
 /// For the system's own menus and bars.
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 pub const ICON: &[u8] = include_bytes!("../assets/icon.png");
 
 const FONTS: [&[u8]; 4] = [

@@ -44,6 +44,8 @@ pub enum News {
     Live(Live),
     /// Who is connected to this computer now.
     Guests(Vec<Guest>),
+    /// Others can't control this computer, because of its system or its graphics card.
+    CantHost,
 }
 
 /// This computer's way to others, and theirs to this one. It goes offline when the last clone is dropped.
@@ -99,7 +101,7 @@ async fn answer(
     mut dismissed: UnboundedReceiver<()>,
     news: UnboundedSender<News>,
 ) {
-    let mut desk = desk();
+    let mut desk = desk(news.clone());
     let mut addresses = network.as_ref().map(Network::addresses);
     let mut host: Option<Host> = None;
     let mut guests: Option<watch::Receiver<Vec<Guest>>> = None;
@@ -178,21 +180,25 @@ async fn changed<T>(watched: &mut Option<watch::Receiver<T>>) {
 type FoundDesk = watch::Receiver<Option<Arc<dyn Desk>>>;
 
 /// This computer's screen and input, once it's known that they can be shared.
-#[cfg(windows)]
-fn desk() -> Option<FoundDesk> {
+#[cfg(not(target_os = "macos"))]
+fn desk(news: UnboundedSender<News>) -> Option<FoundDesk> {
     let (found, desk) = watch::channel(None);
-    tokio::task::spawn_blocking(move || match zestrel_media::Gpu::new() {
-        Ok(_) => {
-            let desk: Arc<dyn Desk> = Arc::new(zestrel_session::ThisComputer::default());
+    tokio::task::spawn_blocking(move || match zestrel_session::ThisComputer::new() {
+        Ok(computer) => {
+            let desk: Arc<dyn Desk> = Arc::new(computer);
             found.send_replace(Some(desk));
         }
-        Err(error) => tracing::warn!("this computer can't be controlled: {error:#}"),
+        Err(error) => {
+            tracing::warn!("this computer can't be controlled: {error:#}");
+            let _ = news.send(News::CantHost);
+        }
     });
     Some(desk)
 }
 
-#[cfg(not(windows))]
-fn desk() -> Option<FoundDesk> {
+#[cfg(target_os = "macos")]
+fn desk(news: UnboundedSender<News>) -> Option<FoundDesk> {
+    let _ = news.send(News::CantHost);
     None
 }
 

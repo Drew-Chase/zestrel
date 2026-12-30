@@ -2,6 +2,7 @@
 
 mod account;
 mod assets;
+#[cfg(not(target_os = "macos"))]
 mod background;
 mod computers;
 mod controls;
@@ -21,11 +22,8 @@ mod video;
 mod window_frame;
 
 use gpui_kit::{
-    App, AppContext, Bounds, Pixels, Size, TaskExt, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions,
-    point, px, size,
+    App, Bounds, Pixels, Size, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions, point, px, size,
 };
-use settings::Settings;
-use shell::Shell;
 use zestrel_brand::{APP_ID, NAME};
 
 const START_SIZE: Size<Pixels> = size(px(1280.), px(720.));
@@ -42,7 +40,7 @@ fn main() {
         )
         .with_writer(std::io::stderr)
         .init();
-    #[cfg(windows)]
+    #[cfg(not(target_os = "macos"))]
     let Some(claim) = background::claim() else {
         return;
     };
@@ -51,34 +49,17 @@ fn main() {
         assets::load_fonts(cx);
         theme::apply(cx);
         cx.set_app_identity(APP_ID, NAME);
-        open_window(
-            #[cfg(windows)]
+        shell::start(
+            #[cfg(not(target_os = "macos"))]
             claim,
             cx,
         );
+        #[cfg(not(target_os = "macos"))]
+        if background::was_started_quietly() {
+            return;
+        }
+        shell::show_main_window(cx);
     });
-}
-
-fn open_window(#[cfg(windows)] claim: background::Claim, cx: &mut App) {
-    let settings = Settings::load();
-    let system_frame = settings.system_window_frame;
-    let options = WindowOptions {
-        #[cfg(windows)]
-        show: !background::was_started_quietly(),
-        ..window_options(NAME, START_SIZE, MIN_SIZE, system_frame, cx)
-    };
-    gpui_kit::open_window(options, cx, |window, cx| {
-        cx.new(|cx| {
-            Shell::new(
-                settings,
-                #[cfg(windows)]
-                claim,
-                window,
-                cx,
-            )
-        })
-    })
-    .detach_and_log_err(cx);
 }
 
 fn window_options(

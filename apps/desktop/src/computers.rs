@@ -115,7 +115,7 @@ impl Shell {
             actions
                 .child(
                     small_button(id("save"), "Save")
-                        .on_click(cx.listener(|shell, _, window, cx| shell.rename(window, cx)))
+                        .on_click(cx.listener(|shell, _, _, cx| shell.rename(cx)))
                         .test_support(),
                 )
                 .child(cancel(cx))
@@ -126,7 +126,7 @@ impl Shell {
                     main_button(id("remove for good"), "Remove and sign out", false)
                         .px(px(14.))
                         .py(px(5.))
-                        .on_click(cx.listener(move |shell, _, window, cx| shell.remove(removed, window, cx)))
+                        .on_click(cx.listener(move |shell, _, _, cx| shell.remove(removed, cx)))
                         .test_support(),
                 )
                 .child(cancel(cx))

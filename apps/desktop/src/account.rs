@@ -12,17 +12,24 @@ use zestrel_session::Guest;
 use crate::identity::Identity;
 use crate::online::{Line, News, go_online, request};
 use crate::security::SecurityCard;
-use crate::shell::{Page, Shell};
+use crate::shell::{Page, Shell, show_main_window};
 use crate::sign_in::{SignIn, SignedIn};
 
 pub enum Account {
     /// Reading the keychain.
     Opening,
     SignedOut {
-        form: Entity<SignIn>,
-        _signed_in: Subscription,
+        /// Why, if it wasn't the user's idea.
+        problem: Option<SharedString>,
+        /// Only while there is a window.
+        form: Option<Form>,
     },
     SignedIn(Box<Online>),
+}
+
+pub struct Form {
+    pub view: Entity<SignIn>,
+    _signed_in: Subscription,
 }
 
 pub struct Online {
@@ -31,9 +38,8 @@ pub struct Online {
     pub overview: Option<Overview>,
     pub is_connected: bool,
     pub renaming: Option<Renaming>,
-    /// The address of the friend to invite.
-    pub invited: Entity<InputState>,
-    pub security: Entity<SecurityCard>,
+    /// Only while there is a window.
+    pub fields: Option<Fields>,
     /// The computer or friend whose removal needs a second click.
     pub removing: Option<Uuid>,
     pub problem: Option<SharedString>,
@@ -41,8 +47,16 @@ pub struct Online {
     pub line: Line,
     /// Who is connected to this computer.
     pub guests: Vec<Guest>,
+    /// Whether this computer is one that others can control.
+    pub can_host: bool,
     _updates: Task<()>,
     _clock: Task<()>,
+}
+
+pub struct Fields {
+    /// The address of the friend to invite.
+    pub invited: Entity<InputState>,
+    pub security: Entity<SecurityCard>,
     _enter: Subscription,
 }
 
@@ -54,14 +68,14 @@ pub struct Renaming {
 
 impl Shell {
     /// Reads the keychain, which may take a while, and continues where the user left off.
-    pub(crate) fn open_account(window: &Window, cx: &mut Context<Self>) {
-        cx.spawn_in(window, async move |this, cx| {
+    pub(crate) fn open_account(cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
             let (identity, session) = cx.background_spawn(async { Identity::open() }).await;
-            this.update_in(cx, |shell, window, cx| {
+            this.update(cx, |shell, cx| {
                 shell.identity = Some(identity);
                 match session {
-                    Some(session) => shell.enter(session, window, cx),
-                    None => shell.ask_to_sign_in(None, window, cx),
+                    Some(session) => shell.enter(session, cx),
+                    None => shell.ask_to_sign_in(None, cx),
                 }
             })
             .ok();
@@ -69,36 +83,27 @@ impl Shell {
         .detach();
     }
 
-    fn ask_to_sign_in(&mut self, problem: Option<SharedString>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(identity) = self.identity.clone() else {
-            return;
-        };
-        let form = cx.new(|cx| SignIn::new(identity, problem, window, cx));
-        let _signed_in = cx.subscribe_in(&form, window, |shell, _, SignedIn(session), window, cx| {
-            shell.enter(session.clone(), window, cx);
-        });
+    fn ask_to_sign_in(&mut self, problem: Option<SharedString>, cx: &mut Context<Self>) {
         self.close_sessions(cx);
-        self.account = Account::SignedOut { form, _signed_in };
-        #[cfg(windows)]
-        {
-            // Nobody can connect now, and only the user can change that.
-            crate::background::start_with_system(false);
-            crate::background::show(window);
-        }
+        self.account = Account::SignedOut { problem, form: None };
+        // Nobody can connect now, and only the user can change that.
+        #[cfg(not(target_os = "macos"))]
+        crate::background::start_with_system(false);
+        cx.defer(show_main_window);
         self.indicate(cx);
         self.page = Page::Computers;
         cx.notify();
     }
 
-    fn enter(&mut self, session: Session, window: &mut Window, cx: &mut Context<Self>) {
+    fn enter(&mut self, session: Session, cx: &mut Context<Self>) {
         let Some(identity) = &self.identity else {
             return;
         };
         let key = identity.computer.key.clone();
         let (line, mut updates) = go_online(session.token.clone(), key, self.settings.may_be_controlled);
-        let _updates = cx.spawn_in(window, async move |this, cx| {
+        let _updates = cx.spawn(async move |this, cx| {
             while let Some(update) = updates.recv().await {
-                let result = this.update_in(cx, |shell, window, cx| shell.follow(update, window, cx));
+                let result = this.update(cx, |shell, cx| shell.follow(update, cx));
                 if result.is_err() {
                     return;
                 }
@@ -113,20 +118,12 @@ impl Shell {
                 }
             }
         });
-        let invited = cx.new(|cx| InputState::new(window, cx).placeholder("friend@example.com"));
-        let _enter = cx.subscribe_in(&invited, window, |shell, _, event, window, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) {
-                shell.invite(window, cx);
-            }
-        });
-        #[cfg(windows)]
+        #[cfg(not(target_os = "macos"))]
         crate::background::start_with_system(self.settings.starts_with_system);
-        let security = cx.new(|cx| SecurityCard::new(session.token.clone(), window, cx));
         self.account = Account::SignedIn(Box::new(Online {
             session,
             overview: None,
-            invited,
-            security,
+            fields: None,
             is_connected: false,
             renaming: None,
             removing: None,
@@ -134,14 +131,65 @@ impl Shell {
             is_leaving: false,
             line,
             guests: Vec::new(),
+            can_host: cfg!(not(target_os = "macos")),
             _updates,
             _clock,
-            _enter,
         }));
         cx.notify();
     }
 
-    fn follow(&mut self, update: News, window: &mut Window, cx: &mut Context<Self>) {
+    /// Whether the window lacks something that `fill_window` makes.
+    pub(crate) fn is_window_empty(&self) -> bool {
+        match &self.account {
+            Account::Opening => false,
+            Account::SignedOut { form, .. } => form.is_none(),
+            Account::SignedIn(online) => online.fields.is_none(),
+        }
+    }
+
+    /// Makes what belongs to a window. The rest lives on when the window is closed.
+    pub(crate) fn fill_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match &mut self.account {
+            Account::SignedOut { problem, form } if form.is_none() => {
+                let Some(identity) = self.identity.clone() else { return };
+                let problem = problem.clone();
+                let view = cx.new(|cx| SignIn::new(identity, problem, window, cx));
+                let _signed_in = cx.subscribe(&view, |shell, _, SignedIn(session), cx| {
+                    shell.enter(session.clone(), cx);
+                });
+                *form = Some(Form { view, _signed_in });
+            }
+            Account::SignedIn(online) if online.fields.is_none() => {
+                let invited = cx.new(|cx| InputState::new(window, cx).placeholder("friend@example.com"));
+                let _enter = cx.subscribe_in(&invited, window, |shell, _, event, window, cx| {
+                    if matches!(event, InputEvent::PressEnter { .. }) {
+                        shell.invite(window, cx);
+                    }
+                });
+                let security = cx.new(|cx| SecurityCard::new(online.session.token.clone(), window, cx));
+                online.fields = Some(Fields {
+                    invited,
+                    security,
+                    _enter,
+                });
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    /// The window was closed, and what belonged to it is of no use to the next one.
+    pub(crate) fn empty_window(&mut self) {
+        match &mut self.account {
+            Account::Opening => {}
+            Account::SignedOut { form, .. } => *form = None,
+            Account::SignedIn(online) => {
+                (online.fields, online.renaming, online.removing, online.problem) = (None, None, None, None);
+            }
+        }
+    }
+
+    fn follow(&mut self, update: News, cx: &mut Context<Self>) {
         let Some(online) = self.online_mut() else {
             return;
         };
@@ -158,12 +206,17 @@ impl Shell {
                 online.is_connected = true;
             }
             News::Live(Live::Disconnected) => online.is_connected = false,
-            News::Live(Live::SignedOut) => self.was_signed_out(window, cx),
+            News::Live(Live::SignedOut) => self.was_signed_out(cx),
             // Handled beside the user interface.
             News::Live(Live::Relay(_) | Live::Visitor(_) | Live::Dismiss(_)) => {}
             News::Guests(guests) => {
                 online.guests = guests;
                 self.indicate(cx);
+            }
+            News::CantHost => {
+                online.can_host = false;
+                #[cfg(not(target_os = "macos"))]
+                crate::background::start_with_system(false);
             }
         }
         cx.notify();
@@ -184,25 +237,20 @@ impl Shell {
     }
 
     /// The server no longer accepts this computer: it was removed, or the password was reset.
-    fn was_signed_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn was_signed_out(&mut self, cx: &mut Context<Self>) {
         // While leaving, the server signs this computer out because we asked.
         if self.online().is_none_or(|online| online.is_leaving) {
             return;
         }
-        self.leave(
-            "This computer was signed out. Sign in to use it again.",
-            false,
-            window,
-            cx,
-        );
+        self.leave("This computer was signed out. Sign in to use it again.", false, cx);
     }
 
-    pub(crate) fn sign_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.leave("", true, window, cx);
+    pub(crate) fn sign_out(&mut self, cx: &mut Context<Self>) {
+        self.leave("", true, cx);
     }
 
     /// Forgets the sign-in before showing the form, so a new sign-in can't be the one that gets forgotten.
-    fn leave(&mut self, reason: &'static str, tell_server: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn leave(&mut self, reason: &'static str, tell_server: bool, cx: &mut Context<Self>) {
         let Some(identity) = self.identity.clone() else {
             return;
         };
@@ -212,7 +260,7 @@ impl Shell {
         online.is_leaving = true;
         let token = online.session.token.clone();
         cx.notify();
-        cx.spawn_in(window, async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             cx.background_spawn(async move { identity.keep(None) }).await;
             let mut reason = reason;
             if tell_server {
@@ -222,9 +270,9 @@ impl Shell {
                               list until you remove it.";
                 }
             }
-            this.update_in(cx, |shell, window, cx| {
+            this.update(cx, |shell, cx| {
                 let reason = (!reason.is_empty()).then(|| reason.into());
-                shell.ask_to_sign_in(reason, window, cx);
+                shell.ask_to_sign_in(reason, cx);
             })
             .ok();
         })
@@ -233,9 +281,9 @@ impl Shell {
 
     pub(crate) fn start_renaming(&mut self, device: &Device, window: &mut Window, cx: &mut Context<Self>) {
         let name = cx.new(|cx| InputState::new(window, cx).default_value(device.name.clone()));
-        let _enter = cx.subscribe_in(&name, window, |shell, _, event, window, cx| {
+        let _enter = cx.subscribe(&name, |shell, _, event, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
-                shell.rename(window, cx);
+                shell.rename(cx);
             }
         });
         name.update(cx, |name, cx| name.focus(window, cx));
@@ -248,7 +296,7 @@ impl Shell {
         cx.notify();
     }
 
-    pub(crate) fn rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn rename(&mut self, cx: &mut Context<Self>) {
         let Some(online) = self.online_mut() else {
             return;
         };
@@ -259,7 +307,7 @@ impl Shell {
         let name = renaming.name.read(cx).value().trim().to_owned();
         let device = renaming.device;
         let work = request(move |client| async move { client.rename(&token, device, &name).await });
-        self.change(work, window, cx);
+        self.change(work, cx);
     }
 
     pub(crate) fn ask_to_remove(&mut self, id: Uuid, cx: &mut Context<Self>) {
@@ -271,21 +319,22 @@ impl Shell {
         cx.notify();
     }
 
-    pub(crate) fn remove(&mut self, device: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn remove(&mut self, device: Uuid, cx: &mut Context<Self>) {
         let Some(online) = self.online_mut() else {
             return;
         };
         online.removing = None;
         let token = online.session.token.clone();
         let work = request(move |client| async move { client.remove(&token, device).await });
-        self.change(work, window, cx);
+        self.change(work, cx);
     }
 
     pub(crate) fn invite(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(online) = self.online() else {
             return;
         };
-        let field = online.invited.clone();
+        let Some(fields) = &online.fields else { return };
+        let field = fields.invited.clone();
         let token = online.session.token.clone();
         let email = field.read(cx).value().trim().to_owned();
         let invite = request(move |client| async move { client.invite(&token, &email).await });
@@ -298,40 +347,33 @@ impl Shell {
             }
             result
         });
-        self.change(work, window, cx);
+        self.change(work, cx);
     }
 
-    pub(crate) fn accept(&mut self, invitation: Uuid, window: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn accept(&mut self, invitation: Uuid, cx: &mut Context<Self>) {
         let Some(token) = self.token() else { return };
         let work = request(move |client| async move { client.accept(&token, invitation).await });
-        self.change(work, window, cx);
+        self.change(work, cx);
     }
 
     /// Declines a received invitation, or takes back a sent one.
-    pub(crate) fn dismiss(&mut self, invitation: Uuid, window: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn dismiss(&mut self, invitation: Uuid, cx: &mut Context<Self>) {
         let Some(token) = self.token() else { return };
         let work = request(move |client| async move { client.dismiss(&token, invitation).await });
-        self.change(work, window, cx);
+        self.change(work, cx);
     }
 
-    pub(crate) fn unfriend(&mut self, friend: Uuid, window: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn unfriend(&mut self, friend: Uuid, cx: &mut Context<Self>) {
         let Some(token) = self.token() else { return };
         self.keep_as_is(cx);
         let work = request(move |client| async move { client.unfriend(&token, friend).await });
-        self.change(work, window, cx);
+        self.change(work, cx);
     }
 
-    pub(crate) fn share(
-        &mut self,
-        device: Uuid,
-        friend: Uuid,
-        is_shared: bool,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn share(&mut self, device: Uuid, friend: Uuid, is_shared: bool, cx: &mut Context<Self>) {
         let Some(token) = self.token() else { return };
         let work = request(move |client| async move { client.share(&token, device, friend, is_shared).await });
-        self.change(work, window, cx);
+        self.change(work, cx);
     }
 
     /// A message belongs to the page it appeared on.
@@ -354,18 +396,18 @@ impl Shell {
     }
 
     /// The new overview arrives through the live connection, so only problems need handling here.
-    fn change(&mut self, work: impl Future<Output = Result<()>> + 'static, window: &Window, cx: &mut Context<Self>) {
+    fn change(&mut self, work: impl Future<Output = Result<()>> + 'static, cx: &mut Context<Self>) {
         if let Some(online) = self.online_mut() {
             online.problem = None;
         }
         cx.notify();
-        cx.spawn_in(window, async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             let Err(error) = work.await else {
                 return;
             };
-            this.update_in(cx, |shell, window, cx| {
+            this.update(cx, |shell, cx| {
                 if error == Error::SignedOut {
-                    shell.was_signed_out(window, cx);
+                    shell.was_signed_out(cx);
                 } else if let Some(online) = shell.online_mut() {
                     online.problem = Some(error.to_string().into());
                 }

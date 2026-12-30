@@ -5426,6 +5426,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "ksni"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9099ded0b0743cfa2f5a3ac0794528a51f0f22fb340b74e0c1df2e33202c76e0"
+dependencies = [
+ "crossbeam-queue",
+ "futures-channel",
+ "futures-util",
+ "pastey 0.2.4",
+ "rustc-hash 2.1.5",
+ "serde",
+ "task-local",
+ "zbus 6.10.0",
+ "zruntime 0.2.5",
+]
+
+[[package]]
 name = "kurbo"
 version = "0.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9773,6 +9790,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c1bbb9f3c5c463a01705937a24fdabc5047929ac764b2d5b9cf681c1f5041ed5"
 
 [[package]]
+name = "task-local"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2972044a9e5e448a506a7ff6f0d03b566d8ef4cd6918a58fc59835a0f8666626"
+dependencies = [
+ "pin-project-lite",
+]
+
+[[package]]
 name = "tauri-winrt-notification"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10878,6 +10904,19 @@ dependencies = [
  "bitflags 2.13.3",
  "wayland-backend",
  "wayland-client",
+ "wayland-scanner",
+]
+
+[[package]]
+name = "wayland-protocols-misc"
+version = "0.3.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6e9567599ef23e09b8dad6e429e5738d4509dfc46b3b21f32841a304d16b29c8"
+dependencies = [
+ "bitflags 2.13.3",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
  "wayland-scanner",
 ]
 
@@ -12161,7 +12200,7 @@ dependencies = [
  "zcheapstr",
  "zocket 0.2.3",
  "zoter",
- "zruntime",
+ "zruntime 0.3.1",
 ]
 
 [[package]]
@@ -12481,6 +12520,7 @@ dependencies = [
  "gpui-kit",
  "image",
  "keyring",
+ "ksni",
  "objc2-core-foundation",
  "objc2-core-video",
  "qrcode",
@@ -12494,6 +12534,7 @@ dependencies = [
  "tray-icon",
  "uuid",
  "windows 0.62.2",
+ "zbus 5.19.2",
  "zestrel_brand",
  "zestrel_client",
  "zestrel_media",
@@ -12551,7 +12592,10 @@ dependencies = [
  "objc2-core-video",
  "objc2-video-toolbox",
  "raw-window-handle",
+ "rustix",
  "tracing-subscriber",
+ "wayland-client",
+ "wayland-protocols",
  "windows 0.62.2",
 ]
 
@@ -12638,7 +12682,12 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+ "wayland-client",
+ "wayland-protocols-misc",
+ "wayland-protocols-wlr",
  "windows 0.62.2",
+ "xkbcommon 0.8.0",
+ "zbus 5.19.2",
  "zestrel_media",
  "zestrel_net",
  "zestrel_protocol",
@@ -12712,6 +12761,18 @@ dependencies = [
  "libc",
  "tracing",
  "zocket 0.2.3",
+]
+
+[[package]]
+name = "zruntime"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "48c0667dd8e1db295f4b839a567215743351653ab1668026f47bf8ebc848eb23"
+dependencies = [
+ "futures-core",
+ "futures-io",
+ "libc",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

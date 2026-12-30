@@ -8,6 +8,18 @@ use crate::controls::{card, card_title, heading, lead, note, page, small_button}
 use crate::shell::Shell;
 use crate::{assets, theme};
 
+#[cfg(windows)]
+const START_WITH_SYSTEM: &str = "Start with Windows";
+#[cfg(not(windows))]
+const START_WITH_SYSTEM: &str = "Start when you sign in";
+
+#[cfg(target_os = "macos")]
+const CANT_HOST: &str = "Macs can only connect to other computers so far";
+#[cfg(target_os = "linux")]
+const CANT_HOST: &str = "So far this works on Hyprland, with a graphics card that encodes video";
+#[cfg(windows)]
+const CANT_HOST: &str = "It has no graphics card that encodes video";
+
 impl Shell {
     pub(crate) fn files(&self, is_roomy: bool) -> impl IntoElement + use<> {
         let height = if is_roomy { 330. } else { 230. };
@@ -47,18 +59,28 @@ impl Shell {
                 )
                 .child(
                     small_button("sign out", action)
-                        .on_click(cx.listener(|shell, _, window, cx| shell.sign_out(window, cx)))
+                        .on_click(cx.listener(|shell, _, _, cx| shell.sign_out(cx)))
                         .test_support(),
                 )
         });
+        let fields = self.online().and_then(|online| online.fields.as_ref());
+        let can_host = self.online().is_some_and(|online| online.can_host);
         page()
             .gap(px(24.))
             .pt(px(if is_roomy { 36. } else { 12. }))
             .child(heading("Settings", is_roomy))
             .children(account)
-            .children(self.online().map(|online| online.security.clone()))
-            // Only Windows computers can be controlled so far.
-            .when(cfg!(windows), |page| {
+            .children(fields.map(|fields| fields.security.clone()))
+            .when(!can_host, |page| {
+                page.child(
+                    card()
+                        .flex_none()
+                        .max_w(px(580.))
+                        .child(card_title("Others can't connect to this computer"))
+                        .child(note(CANT_HOST)),
+                )
+            })
+            .when(can_host, |page| {
                 page.child(switch(
                     "Let others connect to this computer",
                     "Your own computers, and friends you share it with. Closing the window doesn't stop this".into(),
@@ -72,12 +94,12 @@ impl Shell {
                     cx,
                 ))
                 .child(switch(
-                    "Start with Windows",
+                    START_WITH_SYSTEM,
                     "In the background, so this computer can be reached".into(),
                     self.settings.starts_with_system,
                     |shell| {
                         shell.settings.starts_with_system ^= true;
-                        #[cfg(windows)]
+                        #[cfg(not(target_os = "macos"))]
                         crate::background::start_with_system(shell.settings.starts_with_system);
                     },
                     cx,

@@ -24,7 +24,7 @@ pub struct Indicator {
 impl Shell {
     /// Shows the indicator while somebody is connected.
     pub(crate) fn indicate(&mut self, cx: &mut Context<Self>) {
-        #[cfg(windows)]
+        #[cfg(not(target_os = "macos"))]
         self.presence.describe(self.guests().first().map(said_of).as_deref());
         if self.guests().is_empty() || self.has_indicator {
             return;
@@ -32,7 +32,8 @@ impl Shell {
         self.has_indicator = true;
         let shell = cx.entity();
         let options = options(cx);
-        let opening = gpui_kit::open_window(options, cx, move |window, cx| {
+        // Not through the kit, which puts a frame with a shadow around every window.
+        let opening = cx.open_window(options, move |window, cx| {
             cx.new(|cx| {
                 let changes = cx.observe_in(&shell, window, |_, shell, window, cx| {
                     if shell.read(cx).guests().is_empty() {
@@ -88,7 +89,7 @@ fn options(cx: &App) -> WindowOptions {
     });
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(corner, SIZE))),
-        kind: WindowKind::PopUp,
+        kind: kind(),
         titlebar: None,
         focus: false,
         is_resizable: false,
@@ -96,6 +97,29 @@ fn options(cx: &App) -> WindowOptions {
         app_id: Some(APP_ID.to_owned()),
         ..WindowOptions::default()
     }
+}
+
+/// Wayland doesn't let windows choose their place, or stay above others. Panels and the like can.
+#[cfg(target_os = "linux")]
+fn kind() -> WindowKind {
+    use gpui_kit::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
+
+    if std::env::var_os("WAYLAND_DISPLAY").is_none_or(|name| name.is_empty()) {
+        return WindowKind::PopUp;
+    }
+    WindowKind::LayerShell(LayerShellOptions {
+        namespace: "zestrel-indicator".to_owned(),
+        layer: Layer::Overlay,
+        anchor: Anchor::BOTTOM | Anchor::RIGHT,
+        margin: Some((px(0.), DISTANCE, DISTANCE, px(0.))),
+        keyboard_interactivity: KeyboardInteractivity::None,
+        ..Default::default()
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn kind() -> WindowKind {
+    WindowKind::PopUp
 }
 
 pub fn said_of(guest: &Guest) -> String {

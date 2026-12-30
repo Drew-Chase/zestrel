@@ -29,14 +29,6 @@ impl Framed for Shell {
     fn may_drag_window(&mut self) -> &mut bool {
         &mut self.may_drag_window
     }
-
-    #[cfg(windows)]
-    fn close(&mut self, window: &mut Window, _: &mut Context<Self>) {
-        match self.stays_in_background() {
-            true => crate::background::hide(window),
-            false => window.remove_window(),
-        }
-    }
 }
 
 /// A title bar with `content`. Only `handle` moves the window.

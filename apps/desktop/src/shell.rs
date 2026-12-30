@@ -2,19 +2,20 @@ use std::collections::HashMap;
 
 use gpui_kit::component::window_border;
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, Context, FontWeight, InteractiveElement, IntoElement, ObjectFit, ParentElement,
-    Render, Role, StatefulInteractiveElement, Styled, StyledImage, TestSupportExt, Window, div, img,
-    prelude::FluentBuilder, px, rgba, svg, transparent_black,
+    AnyElement, AnyWindowHandle, App, AppContext, Context, Entity, FontWeight, Global, InteractiveElement, IntoElement,
+    ObjectFit, ParentElement, QuitMode, Render, Role, StatefulInteractiveElement, Styled, StyledImage, TestSupportExt,
+    Window, div, img, prelude::FluentBuilder, px, rgba, svg, transparent_black,
 };
 
 use uuid::Uuid;
+use zestrel_brand::NAME;
 
 use crate::account::Account;
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 use crate::background;
 use crate::identity::Identity;
 use crate::settings::Settings;
-use crate::{assets, theme};
+use crate::{MIN_SIZE, START_SIZE, assets, theme, window_options};
 
 /// Above this width everything has room to breathe.
 const ROOMY: f32 = 1100.;
@@ -57,21 +58,92 @@ pub struct Shell {
     /// Windows that show other computers.
     pub(crate) sessions: HashMap<Uuid, AnyWindowHandle>,
     pub(crate) has_indicator: bool,
-    #[cfg(windows)]
+    #[cfg(not(target_os = "macos"))]
     pub(crate) presence: background::Presence,
+    /// The app goes on without it while others may connect.
+    window: MainWindow,
     pub(crate) may_drag_window: bool,
     /// The frame this window opened with. A change applies to the next one.
     has_system_frame: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MainWindow {
+    Closed,
+    Opening,
+    Open(AnyWindowHandle),
+}
+
+/// Keeps the shell while it has no window.
+struct Main(Entity<Shell>);
+
+impl Global for Main {}
+
+/// Prepares everything that goes on without a window.
+pub fn start(#[cfg(not(target_os = "macos"))] claim: background::Claim, cx: &mut App) {
+    cx.set_quit_mode(QuitMode::Explicit);
+    let shell = cx.new(|cx| {
+        Shell::new(
+            #[cfg(not(target_os = "macos"))]
+            claim,
+            cx,
+        )
+    });
+    cx.set_global(Main(shell.clone()));
+    cx.on_window_closed(move |cx, closed| {
+        shell.update(cx, |shell, _| {
+            if matches!(shell.window, MainWindow::Open(window) if window.window_id() == closed) {
+                shell.window = MainWindow::Closed;
+                shell.empty_window();
+            }
+        });
+        if cx.windows().is_empty() && !shell.read(cx).stays_in_background() {
+            cx.quit();
+        }
+    })
+    .detach();
+}
+
+/// Opens the main window, or brings it to the front. Not while the shell is being updated.
+pub fn show_main_window(cx: &mut App) {
+    let shell = cx.global::<Main>().0.clone();
+    let current = shell.read(cx).window;
+    match current {
+        MainWindow::Opening => return,
+        MainWindow::Open(window) if window.update(cx, |_, window, _| window.activate_window()).is_ok() => return,
+        _ => {}
+    }
+    let has_system_frame = shell.update(cx, |shell, _| {
+        shell.window = MainWindow::Opening;
+        shell.has_system_frame = shell.settings.system_window_frame;
+        shell.has_system_frame
+    });
+    let options = window_options(NAME, START_SIZE, MIN_SIZE, has_system_frame, cx);
+    let root = shell.clone();
+    let opening = gpui_kit::open_window(options, cx, move |_, _| root);
+    cx.spawn(async move |cx| {
+        let opened = opening.await;
+        cx.update(|cx| {
+            let window = match opened {
+                Ok((window, _)) => {
+                    window.update(cx, |_, window, _| window.activate_window()).ok();
+                    MainWindow::Open(window)
+                }
+                Err(error) => {
+                    tracing::error!("no window opened: {error:#}");
+                    MainWindow::Closed
+                }
+            };
+            shell.update(cx, |shell, _| shell.window = window);
+        });
+    })
+    .detach();
+}
+
 impl Shell {
-    pub fn new(
-        settings: Settings,
-        #[cfg(windows)] claim: background::Claim,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        Self::open_account(window, cx);
+    fn new(#[cfg(not(target_os = "macos"))] claim: background::Claim, cx: &mut Context<Self>) -> Self {
+        let settings = Settings::load();
+        Self::open_account(cx);
         // Others should learn right away that this computer is gone.
         cx.on_app_quit(|shell, _| {
             let closing = shell.online().map(|online| online.line.close());
@@ -82,8 +154,6 @@ impl Shell {
             }
         })
         .detach();
-        #[cfg(windows)]
-        let presence = Self::stay_present(claim, window, cx);
         Self {
             page: Page::Computers,
             has_system_frame: settings.system_window_frame,
@@ -92,50 +162,41 @@ impl Shell {
             identity: None,
             sessions: HashMap::new(),
             has_indicator: false,
-            #[cfg(windows)]
-            presence,
+            #[cfg(not(target_os = "macos"))]
+            presence: Self::stay_present(claim, cx),
+            window: MainWindow::Closed,
             may_drag_window: false,
         }
     }
 
-    /// Follows the icon beside the clock, and lets the window only hide while others may connect.
-    #[cfg(windows)]
-    fn stay_present(claim: background::Claim, window: &mut Window, cx: &mut Context<Self>) -> background::Presence {
+    /// Follows the icon beside the clock.
+    #[cfg(not(target_os = "macos"))]
+    fn stay_present(claim: background::Claim, cx: &mut Context<Self>) -> background::Presence {
         let (presence, mut requests) = background::Presence::new(claim);
-        cx.spawn_in(window, async move |this, cx| {
+        cx.spawn(async move |_, cx| {
             while let Some(request) = requests.recv().await {
-                let followed = this.update_in(cx, |_, window, cx| match request {
-                    background::Request::Open => background::show(window),
+                cx.update(|cx| match request {
+                    background::Request::Open => show_main_window(cx),
                     background::Request::Quit => cx.quit(),
                 });
-                if followed.is_err() {
-                    return;
-                }
             }
         })
         .detach();
-        let this = cx.weak_entity();
-        window.on_window_should_close(cx, move |window, cx| {
-            let stays = this.read_with(cx, |shell, _| shell.stays_in_background());
-            let stays = stays.unwrap_or(false);
-            if stays {
-                background::hide(window);
-            }
-            !stays
-        });
         presence
     }
 
-    #[cfg(windows)]
-    pub(crate) fn stays_in_background(&self) -> bool {
-        self.online().is_some() && self.settings.may_be_controlled
+    /// Whether others may connect, so the app goes on without windows.
+    fn stays_in_background(&self) -> bool {
+        self.settings.may_be_controlled && self.online().is_some_and(|online| online.can_host)
     }
 
     pub(crate) fn open(&mut self, page: Page, cx: &mut Context<Self>) {
         self.page = page;
         self.forget_problem();
-        if let Some(online) = self.online().filter(|_| page == Page::Settings) {
-            online.security.update(cx, |security, cx| security.refresh(cx));
+        if let Some(fields) = self.online().and_then(|online| online.fields.as_ref())
+            && page == Page::Settings
+        {
+            fields.security.update(cx, |security, cx| security.refresh(cx));
         }
         cx.notify();
     }
@@ -228,6 +289,9 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.is_window_empty() {
+            cx.defer_in(window, |shell, window, cx| shell.fill_window(window, cx));
+        }
         let width = f32::from(window.viewport_size().width);
         let wing = (width * 0.56).clamp(440., 900.);
         let is_roomy = width >= ROOMY;
@@ -245,7 +309,7 @@ impl Render for Shell {
         };
         let title_bar = (!self.has_system_frame).then(|| self.title_bar(window, cx).into_any_element());
         let form = match &self.account {
-            Account::SignedOut { form, .. } => Some(form.clone()),
+            Account::SignedOut { form: Some(form), .. } => Some(form.view.clone()),
             _ => None,
         };
         // Centers the form when the window is tall, and lets it scroll when it isn't.

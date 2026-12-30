@@ -19,10 +19,10 @@ impl Shell {
     pub(crate) fn friends(&self, is_roomy: bool, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let online = self.online();
         let overview = online.and_then(|online| online.overview.as_ref());
-        let invite = online.map(|online| {
+        let invite = online.and_then(|online| online.fields.as_ref()).map(|fields| {
             let email = field(
                 "Friend's email",
-                &online.invited,
+                &fields.invited,
                 |input| input.content_type(InputContentType::EmailAddress),
                 window,
                 cx,
@@ -98,12 +98,12 @@ fn received_card(request: &FriendRequest, cx: &mut Context<Shell>) -> impl IntoE
             main_button(named("accept", id), "Accept", false)
                 .px(px(14.))
                 .py(px(5.))
-                .on_click(cx.listener(move |shell, _, window, cx| shell.accept(id, window, cx)))
+                .on_click(cx.listener(move |shell, _, _, cx| shell.accept(id, cx)))
                 .test_support(),
         )
         .child(
             small_button(named("decline", id), "Decline")
-                .on_click(cx.listener(move |shell, _, window, cx| shell.dismiss(id, window, cx)))
+                .on_click(cx.listener(move |shell, _, _, cx| shell.dismiss(id, cx)))
                 .test_support(),
         );
     row(&request.email, "Wants to be your friend", buttons)
@@ -112,7 +112,7 @@ fn received_card(request: &FriendRequest, cx: &mut Context<Shell>) -> impl IntoE
 fn sent_card(request: &FriendRequest, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
     let id = request.id;
     let button = small_button(named("take back", id), "Take back")
-        .on_click(cx.listener(move |shell, _, window, cx| shell.dismiss(id, window, cx)))
+        .on_click(cx.listener(move |shell, _, _, cx| shell.dismiss(id, cx)))
         .test_support();
     row(&request.email, "Waiting for an answer", div().child(button))
 }
@@ -125,7 +125,7 @@ fn friend_card(online: &Online, friend: &Friend, cx: &mut Context<Shell>) -> imp
                 main_button(named("unfriend for good", id), "Remove friend", false)
                     .px(px(14.))
                     .py(px(5.))
-                    .on_click(cx.listener(move |shell, _, window, cx| shell.unfriend(id, window, cx)))
+                    .on_click(cx.listener(move |shell, _, _, cx| shell.unfriend(id, cx)))
                     .test_support(),
             )
             .child(
@@ -166,7 +166,7 @@ fn friend_card(online: &Online, friend: &Friend, cx: &mut Context<Shell>) -> imp
             })
             .hover(|pill| pill.border_color(rgba(0xffffff66)))
             .focus_visible(|pill| pill.border_color(theme::chalk()))
-            .on_click(cx.listener(move |shell, _, window, cx| shell.share(shared, id, !is_shared, window, cx)))
+            .on_click(cx.listener(move |shell, _, _, cx| shell.share(shared, id, !is_shared, cx)))
             .child(
                 div()
                     .flex_none()
