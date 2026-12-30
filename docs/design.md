@@ -41,6 +41,8 @@ else, regular and semibold. Both are under the SIL Open Font License.
   padding, and text is 14 px, or 13 px where it matters less. On the website, both are a little larger.
 - Buttons are pills. Things that belong together stay in one row.
 - Windows on Hyprland have no minimize, maximize or close button. People there use the keyboard for that.
+- Cards next to each other fill their rows. Leave no holes between cards of different heights, nor large ones inside a card:
+  a card with one line gets a row of its own.
 - An empty screen gets a large picture and one line that says what will be there.
 - Every picture is drawn by `website/scripts/artwork.js`. Change it and run `just artwork`, which writes them for the app,
   the website and the emails. The app gets each one in several sizes, because GPUI skips pixels when it shrinks a picture a
