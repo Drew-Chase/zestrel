@@ -6,6 +6,7 @@ authors.workspace = true
 publish.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+zestrel_system.workspace = true
 zestrel_update.workspace = true
 anyhow = "1"
 tracing.workspace = true
@@ -15,6 +16,8 @@ windows = { version = "0.62", features = [
     "Win32_Security",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_Environment",
+    "Win32_System_JobObjects",
+    "Win32_System_LibraryLoader",
     "Win32_System_RemoteDesktop",
     "Win32_System_Threading",
 ] }

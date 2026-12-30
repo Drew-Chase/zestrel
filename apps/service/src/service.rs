@@ -15,6 +15,7 @@ use windows_service::service_control_handler::{self, ServiceControlHandlerResult
 use windows_service::{define_windows_service, service_dispatcher};
 use zestrel_update::service::{BY_SERVICE, LOOK_FOR_UPDATE, SERVICE};
 
+use crate::host::{self, HostKeeper};
 use crate::sessions::{self, App};
 use crate::update;
 
@@ -26,7 +27,11 @@ pub enum Event {
     Stop,
     SignedIn(u32),
     LookForUpdate,
+    /// Everybody else already left, and the installer comes next.
+    Installing(Sender<()>),
     UpdateEnded,
+    /// Another user is in front of the computer, or nobody.
+    Switched,
 }
 
 define_windows_service!(entry, main);
@@ -101,7 +106,13 @@ fn serve() -> Result<()> {
         let reason = if interrupted.contains(&session) { "" } else { BY_SERVICE };
         start(session, reason, &mut apps);
     }
+    if let Err(error) = host::answer_attention() {
+        tracing::warn!("Ctrl+Alt+Del can't be pressed: {error:#}");
+    }
+    let mut keeper = HostKeeper::default();
+    keeper.look();
     let mut is_updating = false;
+    let mut is_installing = false;
     loop {
         match events.recv_timeout(LOOK_EVERY) {
             Ok(Event::Stop) | Err(RecvTimeoutError::Disconnected) => break,
@@ -111,20 +122,29 @@ fn serve() -> Result<()> {
                 let sender = sender.clone();
                 std::thread::spawn(move || {
                     // Usually the installer stops this service before that returns.
-                    if let Err(error) = update::run() {
+                    if let Err(error) = update::run(&sender) {
                         tracing::error!("no update was installed: {error:#}");
                     }
                     let _ = sender.send(Event::UpdateEnded);
                 });
             }
-            Ok(Event::LookForUpdate) => {}
+            Ok(Event::LookForUpdate | Event::Switched) => {}
+            Ok(Event::Installing(done)) => {
+                is_installing = true;
+                keeper.end();
+                let _ = done.send(());
+            }
             Ok(Event::UpdateEnded) => {
                 is_updating = false;
+                is_installing = false;
                 for session in update::take_interrupted() {
                     start(session, "", &mut apps);
                 }
             }
             Err(RecvTimeoutError::Timeout) => {}
+        }
+        if !is_installing {
+            keeper.look();
         }
         if is_updating {
             continue;
@@ -142,6 +162,7 @@ fn serve() -> Result<()> {
             }
         }
     }
+    keeper.end();
     status.set_service_status(state(ServiceState::Stopped))?;
     Ok(())
 }
@@ -153,6 +174,7 @@ fn handler(events: Sender<Event>) -> impl FnMut(ServiceControl) -> ServiceContro
             ServiceControl::Stop | ServiceControl::Shutdown => Event::Stop,
             ServiceControl::SessionChange(change) => match change.reason {
                 SessionChangeReason::SessionLogon => Event::SignedIn(change.notification.session_id),
+                SessionChangeReason::ConsoleConnect | SessionChangeReason::ConsoleDisconnect => Event::Switched,
                 _ => return ServiceControlHandlerResult::NoError,
             },
             ServiceControl::UserEvent(code) if code.to_raw() == LOOK_FOR_UPDATE => Event::LookForUpdate,

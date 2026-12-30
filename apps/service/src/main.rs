@@ -2,6 +2,8 @@
 //! admin. It runs as the system, so it listens to nobody. The app can only tell it to look for an update.
 
 #[cfg(windows)]
+mod host;
+#[cfg(windows)]
 mod service;
 #[cfg(windows)]
 mod sessions;

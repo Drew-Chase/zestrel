@@ -1,10 +1,12 @@
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::mpsc::{Sender, channel};
 
 use anyhow::{Context, Result, ensure};
 use zestrel_update::service::{Installer, installed_as};
 use zestrel_update::{Source, current_version};
 
+use crate::service::Event;
 use crate::{service, sessions};
 
 /// Which sessions had the app running when an update began.
@@ -19,7 +21,7 @@ pub fn folder() -> Result<PathBuf> {
 }
 
 /// Looks for a newer version and installs it. Only comes back if that didn't work, or there is none.
-pub fn run() -> Result<()> {
+pub fn run(events: &Sender<Event>) -> Result<()> {
     let folder = folder()?;
     let installer = installed_as(&std::env::current_exe()?).context("no installer put this service here")?;
     let source = Source::official().context("this version has no key for updates")?;
@@ -30,6 +32,9 @@ pub fn run() -> Result<()> {
     forget_downloads(&folder);
     tracing::info!("installing version {}", release.version);
     let download = source.download(&release, &installer.file_name(&release.version), &folder)?;
+    let (done, is_done) = channel();
+    events.send(Event::Installing(done))?;
+    is_done.recv()?;
     let open = sessions::end_all()?;
     let list: Vec<_> = open.iter().map(u32::to_string).collect();
     std::fs::write(folder.join(INTERRUPTED), list.join("\n"))?;
