@@ -167,8 +167,13 @@ impl Hands {
 /// How far a wheel scrolls, and how many whole steps that is. Steps have 120 parts.
 fn wheel(amount: i32) -> (f64, Option<i32>) {
     const STEP: f64 = 15.;
-    let steps = (amount % 120 == 0).then_some(amount / 120);
-    (f64::from(amount) / 120. * STEP, steps)
+    // Programs scroll several lines for a step, but take anything else as a distance on the screen.
+    const LINES: f64 = 48.;
+    let part = f64::from(amount) / 120.;
+    match amount % 120 {
+        0 => (part * STEP, Some(amount / 120)),
+        _ => (part * LINES, None),
+    }
 }
 
 #[derive(Default)]
@@ -359,7 +364,7 @@ mod tests {
     fn wheels_scroll_in_steps() {
         assert_eq!(wheel(120), (15., Some(1)));
         assert_eq!(wheel(-240), (-30., Some(-2)));
-        assert_eq!(wheel(30), (3.75, None));
+        assert_eq!(wheel(30), (12., None));
         assert_eq!(wheel(0).0, 0.);
     }
 }
