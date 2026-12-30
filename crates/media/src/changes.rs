@@ -39,6 +39,10 @@ impl Area {
 
 /// Many small steps take longer than a few large ones.
 const MOST: usize = 16;
+/// Looking for the best pairs among more takes too long.
+const MANY: usize = 48;
+/// Changed tiles with fewer unchanged ones between them count as one area.
+const GAP: u32 = 1;
 
 /// Collects changed areas until they are encoded. They never overlap.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -47,6 +51,68 @@ pub struct Changes(Vec<Area>);
 impl Changes {
     pub fn everything(width: u32, height: u32) -> Self {
         Self(vec![Area::whole(width, height)])
+    }
+
+    /// From a picture cut into square tiles, line by line, of which some changed.
+    #[cfg_attr(not(any(target_os = "linux", test)), expect(dead_code))]
+    pub(crate) fn from_tiles(tiles: &[bool], tile: u32, width: u32, height: u32) -> Self {
+        // In tiles until the end.
+        let mut areas: Vec<Area> = Vec::new();
+        let across = width.div_ceil(tile).max(1);
+        for (top, line) in (0..).zip(tiles.chunks(across as usize)) {
+            let mut runs: Vec<Area> = Vec::new();
+            for (left, _) in (0..).zip(line).filter(|(_, is_new)| **is_new) {
+                match runs.last_mut() {
+                    Some(run) if left <= run.right + GAP => run.right = left + 1,
+                    _ => runs.push(Area {
+                        left,
+                        top,
+                        right: left + 1,
+                        bottom: top + 1,
+                    }),
+                }
+            }
+            for run in runs {
+                let above = areas
+                    .iter_mut()
+                    .find(|area| (area.left, area.right, area.bottom) == (run.left, run.right, top));
+                match above {
+                    Some(area) => area.bottom += 1,
+                    None => areas.push(run),
+                }
+            }
+        }
+        // Whichever two waste the least become one, until few enough are left.
+        while areas.len() > MOST {
+            if areas.len() > MANY {
+                areas = areas
+                    .chunks(2)
+                    .filter_map(|pair| pair.iter().copied().reduce(|one, other| one.around(&other)))
+                    .collect();
+                continue;
+            }
+            let size = |area: &Area| u64::from(area.right - area.left) * u64::from(area.bottom - area.top);
+            let pairs = (0..areas.len()).flat_map(|one| (0..one).map(move |other| (one, other)));
+            let waste = |(one, other): &(usize, usize)| {
+                let (one, other) = (&areas[*one], &areas[*other]);
+                size(&one.around(other)).saturating_sub(size(one) + size(other))
+            };
+            let Some((one, other)) = pairs.min_by_key(waste) else {
+                break;
+            };
+            let removed = areas.swap_remove(one);
+            areas[other] = areas[other].around(&removed);
+        }
+        let mut changes = Self::default();
+        for area in areas {
+            changes.add(Area {
+                left: area.left * tile,
+                top: area.top * tile,
+                right: (area.right * tile).min(width),
+                bottom: (area.bottom * tile).min(height),
+            });
+        }
+        changes
     }
 
     pub fn add(&mut self, area: Area) {
@@ -113,5 +179,38 @@ mod tests {
         }
         let right = changes.areas().iter().map(|area| area.right).max();
         assert_eq!(right, Some(995));
+    }
+
+    #[test]
+    fn tiles_become_areas() {
+        let tiles =
+            |text: &str| Changes::from_tiles(&text.bytes().map(|tile| tile == b'x').collect::<Vec<_>>(), 32, 250, 90);
+        assert!(tiles("........................").is_empty());
+        assert_eq!(tiles("xxxxxxxxxxxxxxxxxxxxxxxx"), Changes::everything(250, 90));
+        // Two places far from each other, one of them at the edge.
+        let two = tiles("xx.....xxx.....x.......x");
+        assert_eq!(two.areas(), [area(0, 0, 64, 64), area(224, 0, 250, 90)]);
+    }
+
+    #[test]
+    fn many_changed_tiles_are_all_covered() {
+        // Every pattern of a simple random number generator.
+        let mut number = 1u32;
+        for step in 1..40 {
+            let (width, height) = (5120, 1440);
+            let tiles: Vec<bool> = (0..160 * 45)
+                .map(|_| {
+                    number = number.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    (number >> 16).is_multiple_of(step * step)
+                })
+                .collect();
+            let changes = Changes::from_tiles(&tiles, 32, width, height);
+            assert!(changes.areas().len() <= MOST);
+            for (index, _) in tiles.iter().enumerate().filter(|(_, is_new)| **is_new) {
+                let (x, y) = (index as u32 % 160 * 32, index as u32 / 160 * 32);
+                let covers = |area: &Area| (area.left..area.right).contains(&x) && (area.top..area.bottom).contains(&y);
+                assert!(changes.areas().iter().any(covers));
+            }
+        }
     }
 }

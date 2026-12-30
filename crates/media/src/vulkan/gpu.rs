@@ -2,6 +2,8 @@ use std::ffi::CStr;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::{Context, Result, bail};
+#[cfg(target_os = "linux")]
+use ash::ext;
 use ash::{khr, vk};
 
 pub struct Queue {
@@ -48,6 +50,17 @@ const NEEDED: &[&CStr] = &[
 
 const ENCODING: &[&CStr] = &[khr::video_encode_queue::NAME, khr::video_encode_h264::NAME];
 const DECODING: &[&CStr] = &[khr::video_decode_queue::NAME, khr::video_decode_h264::NAME];
+/// For pictures that the desktop draws into.
+#[cfg(target_os = "linux")]
+const SHARING: &[&CStr] = &[
+    khr::external_memory_fd::NAME,
+    ext::external_memory_dma_buf::NAME,
+    ext::image_drm_format_modifier::NAME,
+    ext::physical_device_drm::NAME,
+    ext::queue_family_foreign::NAME,
+];
+#[cfg(not(target_os = "linux"))]
+const SHARING: &[&CStr] = &[];
 
 /// For showing pictures in windows. Each system has some of these.
 const WINDOWS: &[&CStr] = &[
@@ -65,6 +78,16 @@ enum Task {
     Decode,
 }
 
+/// How a system names the card that shows a monitor.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Card {
+    #[cfg(windows)]
+    Number([u8; 8]),
+    /// The major and minor number of its file in `/dev/dri`.
+    #[cfg(target_os = "linux")]
+    File(i64, i64),
+}
+
 impl Gpu {
     /// The first graphics card that can encode H.264.
     pub fn new() -> Result<Self> {
@@ -76,13 +99,12 @@ impl Gpu {
         Self::with(Task::Decode, None)
     }
 
-    /// `card` is the number Windows gives the card that shows a monitor.
-    #[cfg(windows)]
-    pub(crate) fn find(card: [u8; 8]) -> Result<Self> {
+    /// The card that shows a monitor.
+    pub(crate) fn find(card: Card) -> Result<Self> {
         Self::with(Task::Encode, Some(card))
     }
 
-    fn with(task: Task, card: Option<[u8; 8]>) -> Result<Self> {
+    fn with(task: Task, card: Option<Card>) -> Result<Self> {
         unsafe {
             let entry = ash::Entry::load().context("this computer has no Vulkan driver")?;
             let about = vk::ApplicationInfo::default().api_version(vk::API_VERSION_1_3);
@@ -102,17 +124,16 @@ impl Gpu {
         }
     }
 
-    unsafe fn open(entry: &ash::Entry, instance: &ash::Instance, task: Task, card: Option<[u8; 8]>) -> Result<Inner> {
+    unsafe fn open(entry: &ash::Entry, instance: &ash::Instance, task: Task, card: Option<Card>) -> Result<Inner> {
         unsafe {
             for physical in instance.enumerate_physical_devices()? {
                 let properties = instance.get_physical_device_properties(physical);
-                let mut identity = vk::PhysicalDeviceIDProperties::default();
-                let mut details = vk::PhysicalDeviceProperties2::default().push_next(&mut identity);
-                instance.get_physical_device_properties2(physical, &mut details);
-                let is_wanted = card.is_none_or(|card| identity.device_luid_valid != 0 && identity.device_luid == card);
                 let extensions = instance.enumerate_device_extension_properties(physical)?;
                 let has = |wanted: &[&CStr]| names(&extensions, wanted).len() == wanted.len();
-                if !is_wanted || properties.api_version < vk::API_VERSION_1_3 || !has(NEEDED) {
+                if properties.api_version < vk::API_VERSION_1_3 || !has(NEEDED) {
+                    continue;
+                }
+                if card.is_some_and(|card| !has(SHARING) || !is_card(instance, physical, card)) {
                     continue;
                 }
                 let families = queue_families(instance, physical);
@@ -143,7 +164,7 @@ impl Gpu {
                             .queue_priorities(&priorities)
                     })
                     .collect();
-                let names = [NEEDED, ENCODING, DECODING]
+                let names = [NEEDED, ENCODING, DECODING, SHARING]
                     .map(|wanted| {
                         if has(wanted) {
                             names(&extensions, wanted)
@@ -237,6 +258,26 @@ impl Drop for Inner {
             self.instance.destroy_instance(None);
         }
     }
+}
+
+#[cfg(windows)]
+unsafe fn is_card(instance: &ash::Instance, physical: vk::PhysicalDevice, card: Card) -> bool {
+    let mut identity = vk::PhysicalDeviceIDProperties::default();
+    let mut details = vk::PhysicalDeviceProperties2::default().push_next(&mut identity);
+    unsafe { instance.get_physical_device_properties2(physical, &mut details) };
+    let Card::Number(number) = card;
+    identity.device_luid_valid != 0 && identity.device_luid == number
+}
+
+/// Only for cards that have the extension.
+#[cfg(target_os = "linux")]
+unsafe fn is_card(instance: &ash::Instance, physical: vk::PhysicalDevice, card: Card) -> bool {
+    let mut files = vk::PhysicalDeviceDrmPropertiesEXT::default();
+    let mut details = vk::PhysicalDeviceProperties2::default().push_next(&mut files);
+    unsafe { instance.get_physical_device_properties2(physical, &mut details) };
+    let Card::File(major, minor) = card;
+    (files.has_primary != 0 && (files.primary_major, files.primary_minor) == (major, minor))
+        || (files.has_render != 0 && (files.render_major, files.render_minor) == (major, minor))
 }
 
 /// Those of the wanted extensions that exist.

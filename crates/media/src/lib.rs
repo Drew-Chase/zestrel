@@ -1,5 +1,6 @@
 //! Captures, encodes, decodes and shows the screen. Frames stay on the GPU all the way.
-//! Encoding, decoding and drawing go through Vulkan on Windows and Linux. Capturing works on Windows so far.
+//! Encoding, decoding and drawing go through Vulkan on Windows and Linux. Capturing works on Windows, and on
+//! Linux with Wayland desktops that offer `ext-image-copy-capture`, such as Hyprland.
 
 #[cfg(target_os = "macos")]
 mod apple;
@@ -13,6 +14,10 @@ pub use apple::Decoder;
 mod vulkan;
 #[cfg(not(target_os = "macos"))]
 pub use vulkan::{Decoder, Encoder, Gpu, Image, Picture, Presenter, ToMemory};
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::*;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]

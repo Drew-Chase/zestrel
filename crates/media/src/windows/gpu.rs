@@ -6,6 +6,8 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::core::{BOOL, Interface};
 
+use crate::vulkan::Card;
+
 /// A graphics card. Clones share it, and every thread may use them.
 #[derive(Clone)]
 pub struct Gpu {
@@ -33,8 +35,14 @@ impl Gpu {
         Ok(Self { device, context })
     }
 
-    pub(crate) fn adapter(&self) -> Result<IDXGIAdapter> {
-        Ok(unsafe { self.device.cast::<IDXGIDevice>()?.GetAdapter()? })
+    /// What Vulkan has to look for to find the same card.
+    pub(crate) fn card(&self) -> Result<Card> {
+        let adapter = unsafe { self.device.cast::<IDXGIDevice>()?.GetAdapter()? };
+        let luid = unsafe { adapter.GetDesc()? }.AdapterLuid;
+        let mut number = [0; 8];
+        number[..4].copy_from_slice(&luid.LowPart.to_ne_bytes());
+        number[4..].copy_from_slice(&luid.HighPart.to_ne_bytes());
+        Ok(Card::Number(number))
     }
 
     /// Waits until the card has done everything so far, because others don't know about work that is still waiting.

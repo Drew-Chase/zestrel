@@ -2,20 +2,30 @@
 
 mod convert;
 mod decode;
+#[cfg(any(target_os = "linux", test))]
+mod differences;
 mod encode;
 mod gpu;
 mod h264;
 mod memory;
 mod present;
+mod program;
+#[cfg(target_os = "linux")]
+mod share;
 #[cfg(test)]
 mod tests;
 mod to_memory;
 
 pub use decode::{Decoder, Picture};
+#[cfg(target_os = "linux")]
+pub(crate) use differences::Differences;
 pub use encode::Encoder;
+pub(crate) use gpu::Card;
 pub use gpu::Gpu;
 pub use memory::Image;
 pub use present::Presenter;
+#[cfg(target_os = "linux")]
+pub(crate) use share::{SharedImage, format_of};
 pub use to_memory::ToMemory;
 
 use ash::vk;

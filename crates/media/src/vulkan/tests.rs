@@ -3,6 +3,7 @@
 use ash::vk;
 
 use super::convert::Converter;
+use super::differences::Differences;
 use super::memory::{Buffer, Commands};
 use super::{Decoder, Encoder, Gpu, Image, ToMemory};
 use crate::{Area, Changes, VideoFormat, sample};
@@ -190,4 +191,26 @@ fn write_sample() {
         file.extend(data);
     }
     std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/src/sample.h264"), file).unwrap();
+}
+
+#[test]
+fn differences_are_found() {
+    let Some(gpu) = card() else { return };
+    let mut differences = Differences::new(&gpu, (WIDTH, HEIGHT)).unwrap();
+    let screens = [0, 1, 1].map(screen);
+    let pictures = screens
+        .each_ref()
+        .map(|pixels| Image::from_pixels(&gpu, WIDTH, HEIGHT, pixels).unwrap());
+    let found = differences.between(&pictures[0], &pictures[1]).unwrap();
+    for (index, (old, new)) in screens[0].chunks(4).zip(screens[1].chunks(4)).enumerate() {
+        let (x, y) = (index as u32 % WIDTH, index as u32 / WIDTH);
+        let covers = |area: &Area| (area.left..area.right).contains(&x) && (area.top..area.bottom).contains(&y);
+        assert!(
+            old == new || found.areas().iter().any(covers),
+            "{x}, {y} isn't in {found:?}"
+        );
+    }
+    let size = |area: &Area| (area.right - area.left) * (area.bottom - area.top);
+    assert!(found.areas().iter().map(size).sum::<u32>() < 200 * 200, "{found:?}");
+    assert!(differences.between(&pictures[1], &pictures[2]).unwrap().is_empty());
 }

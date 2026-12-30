@@ -9,7 +9,7 @@ use super::gpu::{Gpu, check};
 pub struct Image {
     gpu: Gpu,
     pub(super) handle: vk::Image,
-    memory: vk::DeviceMemory,
+    pub(super) memory: vk::DeviceMemory,
     /// One for each layer.
     pub(super) views: Vec<vk::ImageView>,
     /// Brightness and color of each layer, if shaders may read this video.
@@ -19,6 +19,9 @@ pub struct Image {
     pub(super) turns: u32,
     /// How bright ordinary white is, if this picture counts light like HDR monitors do.
     pub(super) white: Option<f32>,
+    /// Who draws into it, if that is another program.
+    #[cfg(any(target_os = "linux", test))]
+    pub(super) owner: u32,
 }
 
 // Only a handle. Whoever records work with it keeps the order.
@@ -29,13 +32,21 @@ unsafe fn allocate(
     needs: vk::MemoryRequirements,
     wanted: vk::MemoryPropertyFlags,
 ) -> Result<vk::DeviceMemory> {
+    unsafe { allocate_with(gpu, needs, wanted, vk::MemoryAllocateInfo::default()) }
+}
+
+/// `request` says what else is special about this memory.
+pub(super) unsafe fn allocate_with(
+    gpu: &Gpu,
+    needs: vk::MemoryRequirements,
+    wanted: vk::MemoryPropertyFlags,
+    request: vk::MemoryAllocateInfo,
+) -> Result<vk::DeviceMemory> {
     let kinds = gpu.memory.memory_types_as_slice();
     let kind = (0..kinds.len())
         .find(|index| needs.memory_type_bits & 1 << index != 0 && kinds[*index].property_flags.contains(wanted))
         .context("the graphics card has no fitting memory")?;
-    let request = vk::MemoryAllocateInfo::default()
-        .allocation_size(needs.size)
-        .memory_type_index(kind as u32);
+    let request = request.allocation_size(needs.size).memory_type_index(kind as u32);
     Ok(unsafe { gpu.device.allocate_memory(&request, None)? })
 }
 
@@ -77,7 +88,7 @@ impl Image {
         })
     }
 
-    fn with_memory(
+    pub(super) fn with_memory(
         gpu: &Gpu,
         settings: vk::ImageCreateInfo,
         memory: impl FnOnce(vk::MemoryRequirements, vk::Image) -> Result<vk::DeviceMemory>,
@@ -93,8 +104,7 @@ impl Image {
         let settings = settings
             .image_type(vk::ImageType::TYPE_2D)
             .mip_levels(1)
-            .samples(vk::SampleCountFlags::TYPE_1)
-            .tiling(vk::ImageTiling::OPTIMAL);
+            .samples(vk::SampleCountFlags::TYPE_1);
         unsafe {
             let mut image = Self {
                 handle: gpu.device.create_image(&settings, None)?,
@@ -108,6 +118,8 @@ impl Image {
                 },
                 turns: 0,
                 white: None,
+                #[cfg(any(target_os = "linux", test))]
+                owner: vk::QUEUE_FAMILY_IGNORED,
             };
             let needs = gpu.device.get_image_memory_requirements(image.handle);
             image.memory = memory(needs, image.handle)?;
@@ -176,23 +188,14 @@ impl Image {
             .usage(vk::ImageUsageFlags::SAMPLED)
             .push_next(&mut shared);
         let mut image = Self::with_memory(gpu, settings, |needs, image| unsafe {
-            let kinds = gpu.memory.memory_types_as_slice();
-            let on_card = vk::MemoryPropertyFlags::DEVICE_LOCAL;
-            let kind_index = (0..kinds.len())
-                .find(|index| {
-                    needs.memory_type_bits & 1 << index != 0 && kinds[*index].property_flags.contains(on_card)
-                })
-                .context("the graphics card has no fitting memory")?;
             let mut import = vk::ImportMemoryWin32HandleInfoKHR::default()
                 .handle_type(kind)
                 .handle(handle);
             let mut only = vk::MemoryDedicatedAllocateInfo::default().image(image);
             let request = vk::MemoryAllocateInfo::default()
-                .allocation_size(needs.size)
-                .memory_type_index(kind_index as u32)
                 .push_next(&mut import)
                 .push_next(&mut only);
-            Ok(gpu.device.allocate_memory(&request, None)?)
+            allocate_with(gpu, needs, vk::MemoryPropertyFlags::DEVICE_LOCAL, request)
         })?;
         (image.turns, image.white) = (turns, white);
         // Before anything is drawn, because this may forget the contents.
@@ -200,8 +203,13 @@ impl Image {
         Ok(image)
     }
 
+    #[cfg(target_os = "linux")]
+    pub(crate) fn turn(&mut self, turns: u32) {
+        self.turns = turns;
+    }
+
     /// Makes the picture readable for shaders, and does some first work.
-    fn prepare(&self, work: impl FnOnce(&ash::Device, vk::CommandBuffer)) -> Result<()> {
+    pub(super) fn prepare(&self, work: impl FnOnce(&ash::Device, vk::CommandBuffer)) -> Result<()> {
         let commands = Commands::new(&self.gpu, self.gpu.compute.family)?;
         commands.record(|device, commands| unsafe {
             let (from, to) = (vk::ImageLayout::UNDEFINED, vk::ImageLayout::GENERAL);

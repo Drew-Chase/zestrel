@@ -5,6 +5,7 @@ use ash::vk;
 
 use super::gpu::Gpu;
 use super::memory::{Buffer, Image, change_layout, layers, whole};
+use super::program::Program;
 use crate::{Area, Changes};
 
 /// How many pixels one group of the shader covers.
@@ -18,11 +19,7 @@ pub struct Converter {
     size: vk::Extent2D,
     /// The part of it that people get to see.
     shown: vk::Extent2D,
-    layout: vk::DescriptorSetLayout,
-    pipeline_layout: vk::PipelineLayout,
-    pipeline: vk::Pipeline,
-    pool: vk::DescriptorPool,
-    set: vk::DescriptorSet,
+    program: Program,
     sampler: vk::Sampler,
     planes: Buffer,
     numbers: Buffer,
@@ -38,98 +35,31 @@ impl Converter {
         )?;
         // Shaders want these to be multiples of 16 bytes.
         let numbers = Buffer::new(gpu, 32, vk::BufferUsageFlags::UNIFORM_BUFFER, None)?;
-        let device = &gpu.device;
         let kinds = [
             vk::DescriptorType::SAMPLED_IMAGE,
             vk::DescriptorType::SAMPLER,
             vk::DescriptorType::STORAGE_BUFFER,
             vk::DescriptorType::UNIFORM_BUFFER,
         ];
-        unsafe {
-            let bindings: Vec<_> = (0..)
-                .zip(kinds)
-                .map(|(binding, kind)| {
-                    vk::DescriptorSetLayoutBinding::default()
-                        .binding(binding)
-                        .descriptor_type(kind)
-                        .descriptor_count(1)
-                        .stage_flags(vk::ShaderStageFlags::COMPUTE)
-                })
-                .collect();
-            let layout = device.create_descriptor_set_layout(
-                &vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings),
-                None,
-            )?;
-            let layouts = [layout];
-            let pipeline_layout =
-                device.create_pipeline_layout(&vk::PipelineLayoutCreateInfo::default().set_layouts(&layouts), None)?;
-            let code = ash::util::read_spv(&mut std::io::Cursor::new(SHADER))?;
-            let module = device.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&code), None)?;
-            let stage = vk::PipelineShaderStageCreateInfo::default()
-                .stage(vk::ShaderStageFlags::COMPUTE)
-                .module(module)
-                .name(c"main");
-            let settings = [vk::ComputePipelineCreateInfo::default()
-                // Lets it start anywhere in the picture.
-                .flags(vk::PipelineCreateFlags::DISPATCH_BASE)
-                .stage(stage)
-                .layout(pipeline_layout)];
-            let pipeline = device.create_compute_pipelines(vk::PipelineCache::null(), &settings, None);
-            device.destroy_shader_module(module, None);
-            let pipeline = pipeline.map_err(|(_, error)| error)?[0];
-            let sizes = kinds.map(|kind| vk::DescriptorPoolSize::default().ty(kind).descriptor_count(1));
-            let pool = device.create_descriptor_pool(
-                &vk::DescriptorPoolCreateInfo::default().max_sets(1).pool_sizes(&sizes),
-                None,
-            )?;
-            let set = device.allocate_descriptor_sets(
-                &vk::DescriptorSetAllocateInfo::default()
-                    .descriptor_pool(pool)
-                    .set_layouts(&layouts),
-            )?[0];
-            let sampler = device.create_sampler(
-                &vk::SamplerCreateInfo::default()
-                    .mag_filter(vk::Filter::LINEAR)
-                    .min_filter(vk::Filter::LINEAR)
-                    .address_mode_u(vk::SamplerAddressMode::CLAMP_TO_EDGE)
-                    .address_mode_v(vk::SamplerAddressMode::CLAMP_TO_EDGE),
-                None,
-            )?;
-            let write = |binding, kind| {
-                vk::WriteDescriptorSet::default()
-                    .dst_set(set)
-                    .dst_binding(binding)
-                    .descriptor_type(kind)
-            };
-            let samplers = [vk::DescriptorImageInfo::default().sampler(sampler)];
-            let whole = |buffer: &Buffer| {
-                [vk::DescriptorBufferInfo::default()
-                    .buffer(buffer.handle)
-                    .range(vk::WHOLE_SIZE)]
-            };
-            let (plane_info, size_info) = (whole(&planes), whole(&numbers));
-            device.update_descriptor_sets(
-                &[
-                    write(1, kinds[1]).image_info(&samplers),
-                    write(2, kinds[2]).buffer_info(&plane_info),
-                    write(3, kinds[3]).buffer_info(&size_info),
-                ],
-                &[],
-            );
-            Ok(Self {
-                gpu: gpu.clone(),
-                size,
-                shown,
-                layout,
-                pipeline_layout,
-                pipeline,
-                pool,
-                set,
-                sampler,
-                planes,
-                numbers,
-            })
-        }
+        let program = Program::new(gpu, SHADER, &kinds)?;
+        let settings = vk::SamplerCreateInfo::default()
+            .mag_filter(vk::Filter::LINEAR)
+            .min_filter(vk::Filter::LINEAR)
+            .address_mode_u(vk::SamplerAddressMode::CLAMP_TO_EDGE)
+            .address_mode_v(vk::SamplerAddressMode::CLAMP_TO_EDGE);
+        let sampler = unsafe { gpu.device.create_sampler(&settings, None)? };
+        program.use_sampler(1, sampler);
+        program.use_buffer(2, &planes);
+        program.use_buffer(3, &numbers);
+        Ok(Self {
+            gpu: gpu.clone(),
+            size,
+            shown,
+            program,
+            sampler,
+            planes,
+            numbers,
+        })
     }
 
     /// Writes the commands that bring the changed parts of `to` up to date. `is_new` means it holds nothing yet.
@@ -151,21 +81,9 @@ impl Converter {
         let white = from.white.unwrap_or(0.).to_bits();
         let numbers = [width, height, from.turns, self.shown.width, self.shown.height, white];
         self.numbers.write(&numbers.map(u32::to_ne_bytes).concat());
+        self.program.use_picture(0, from);
+        self.program.start(commands);
         unsafe {
-            let picture = [vk::DescriptorImageInfo::default()
-                .image_view(from.views[0])
-                .image_layout(vk::ImageLayout::GENERAL)];
-            device.update_descriptor_sets(
-                &[vk::WriteDescriptorSet::default()
-                    .dst_set(self.set)
-                    .dst_binding(0)
-                    .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
-                    .image_info(&picture)],
-                &[],
-            );
-            let compute = vk::PipelineBindPoint::COMPUTE;
-            device.cmd_bind_pipeline(commands, compute, self.pipeline);
-            device.cmd_bind_descriptor_sets(commands, compute, self.pipeline_layout, 0, &[self.set], &[]);
             for Area {
                 left,
                 top,
@@ -286,10 +204,6 @@ impl Drop for Converter {
         unsafe {
             let _ = device.device_wait_idle();
             device.destroy_sampler(self.sampler, None);
-            device.destroy_descriptor_pool(self.pool, None);
-            device.destroy_pipeline(self.pipeline, None);
-            device.destroy_pipeline_layout(self.pipeline_layout, None);
-            device.destroy_descriptor_set_layout(self.layout, None);
         }
     }
 }

@@ -7,6 +7,7 @@ use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::System::StationsAndDesktops::*;
+use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CMONITORS};
 use windows::core::Interface;
 
 use super::gpu::Gpu;
@@ -157,14 +158,18 @@ pub struct CapturedPointer {
 /// Watches one monitor. Belongs to the thread that made it.
 pub struct Capture {
     gpu: Gpu,
+    card: crate::vulkan::Gpu,
+    picture: crate::vulkan::Image,
     duplication: IDXGIOutputDuplication,
     /// Our own copy, so the screen can be sent again when it stands still.
     copy: ID3D11Texture2D,
-    rotation: DXGI_MODE_ROTATION,
-    /// See [`Display::white`].
-    white: Option<f32>,
     size: (u32, u32),
     has_picture: bool,
+    monitors: i32,
+}
+
+fn monitor_count() -> i32 {
+    unsafe { GetSystemMetrics(SM_CMONITORS) }
 }
 
 pub struct Change {
@@ -206,14 +211,20 @@ impl Capture {
         let size = (description.ModeDesc.Width, description.ModeDesc.Height);
         let raw = if turned { (size.1, size.0) } else { size };
         let uses = D3D11_BIND_FLAG(D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0);
+        let copy = gpu.shared_texture(raw, format, uses)?;
+        let card = crate::vulkan::Gpu::find(gpu.card()?)?;
+        let handle = unsafe { copy.cast::<IDXGIResource>()?.GetSharedHandle()? };
+        let turns = (description.Rotation.0 - 1).max(0) as u32;
+        let picture = crate::vulkan::Image::from_direct3d(&card, handle.0 as isize, raw, turns, white)?;
         Ok(Self {
-            copy: gpu.shared_texture(raw, format, uses)?,
             gpu,
+            card,
+            picture,
             duplication,
-            rotation: description.Rotation,
-            white,
+            copy,
             size: raw,
             has_picture: false,
+            monitors: monitor_count(),
         })
     }
 
@@ -223,19 +234,18 @@ impl Capture {
     }
 
     /// The card that shows this monitor, for encoding.
-    pub fn vulkan(&self) -> Result<crate::vulkan::Gpu> {
-        let luid = unsafe { self.gpu.adapter()?.GetDesc()? }.AdapterLuid;
-        let mut card = [0; 8];
-        card[..4].copy_from_slice(&luid.LowPart.to_ne_bytes());
-        card[4..].copy_from_slice(&luid.HighPart.to_ne_bytes());
-        crate::vulkan::Gpu::find(card)
+    pub fn gpu(&self) -> &crate::vulkan::Gpu {
+        &self.card
     }
 
-    /// The picture for the encoder. It is always the newest one, so asking once is enough.
-    pub fn shared(&self, gpu: &crate::vulkan::Gpu) -> Result<crate::vulkan::Image> {
-        let handle = unsafe { self.copy.cast::<IDXGIResource>()?.GetSharedHandle()? };
-        let turns = (self.rotation.0 - 1).max(0) as u32;
-        crate::vulkan::Image::from_direct3d(gpu, handle.0 as isize, self.size, turns, self.white)
+    /// The newest picture.
+    pub fn picture(&self) -> &crate::vulkan::Image {
+        &self.picture
+    }
+
+    /// Whether monitors came or went since this was made.
+    pub fn has_other_monitors(&self) -> bool {
+        monitor_count() != self.monitors
     }
 
     /// Waits for something to change. An error means the capture has to be made anew, for example because the

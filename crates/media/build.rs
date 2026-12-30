@@ -7,7 +7,7 @@ use naga::back::spv;
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 
 fn main() {
-    for name in ["to_nv12", "to_rgb"] {
+    for name in ["to_nv12", "to_rgb", "differences"] {
         compile(name);
     }
 }
