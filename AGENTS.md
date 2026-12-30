@@ -87,8 +87,8 @@ Key facts:
   Decided but not built: the login screen and admin prompts of Windows through the service, sound, controllers, and
   file copying in both directions.
   The look is settled, see [docs/design.md](docs/design.md): follow it in the app and on the website.
-  Installers and updates are built. Until the release workflow ran once, the .msi, installing setup.exe and the service's
-  update are untested.
+  Installers and updates passed the release workflow's tests on GitHub. Untested: the service starting the app at a real
+  sign-in, the systemd service on a real desktop, and an update from a published release.
   Undecided: code signing, the license, pricing.
   Confirm before assuming.
 
