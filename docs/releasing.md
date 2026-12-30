@@ -40,6 +40,9 @@ each installer on GitHub's computers, and publishes only when all of that works.
 `v0.2.0-beta.1`, become prereleases, which nobody is updated to. Started by hand on GitHub, the workflow builds and
 tests without publishing.
 
+A release only recompiles Zestrel itself. [release-cache.yml](../.github/workflows/release-cache.yml) compiles everything
+else on `master` whenever dependencies change. Without that cache releases still work, but take longer.
+
 The website needs nothing: it asks the API, which looks at GitHub every ten minutes. Notes changed later on the release's
 page on GitHub reach the [changelog](https://zestrel.app/changelog/) the same way. It lists prereleases too, marked as previews.
 

@@ -1,0 +1,50 @@
+name: Prepare releases
+
+# Tags can't use what other tags built, only what master did. So master builds the dependencies of a release here,
+# whenever they change. GitHub forgets caches that nobody used for a week, so this also looks at them twice a week.
+on:
+  push:
+    branches: [master]
+    paths:
+      - "**/Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".github/workflows/release-cache.yml"
+  schedule:
+    - cron: "17 4 * * 1,4"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-cache
+  cancel-in-progress: true
+
+# These are part of the cache's key, so they have to be the same as in release.yml.
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-22.04]
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2
+        id: cache
+        with:
+          shared-key: release
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+      - if: steps.cache.outputs.cache-hit != 'true' && runner.os == 'Linux'
+        run: just linux-deps
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: just prepare-release

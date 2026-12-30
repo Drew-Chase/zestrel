@@ -121,6 +121,11 @@ latency *arguments:
 build:
     cargo build --release --locked --package zestrel --package zestrel_service --package zestrel_host
 
+[doc("Compiles what a release needs, so that GitHub can keep it for the next one")]
+[group("package")]
+prepare-release: build
+    cargo build --locked --package packager --package zestrel_service
+
 [doc("Installs what packaging needs. NSIS comes from https://nsis.sourceforge.io, WiX needs the .NET SDK")]
 [group("package")]
 [windows]
