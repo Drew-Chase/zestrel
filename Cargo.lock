@@ -12521,6 +12521,7 @@ dependencies = [
  "image",
  "keyring",
  "ksni",
+ "libc",
  "objc2-core-foundation",
  "objc2-core-video",
  "qrcode",

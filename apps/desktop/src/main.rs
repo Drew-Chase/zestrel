@@ -60,6 +60,11 @@ fn main() {
         }
         shell::show_main_window(cx);
     });
+    // Everything is saved and closed here. NVIDIA's driver would still clean up while other threads work, and crash.
+    #[cfg(target_os = "linux")]
+    unsafe {
+        libc::_exit(0)
+    }
 }
 
 fn window_options(

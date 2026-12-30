@@ -44,6 +44,9 @@ pub fn claim() -> Option<Claim> {
         Builder::session()?
             .serve_at(DOOR, Door(sender.clone()))?
             .name(name.as_str())?
+            // By default a new copy would take the name away from the running one.
+            .allow_name_replacements(false)
+            .replace_existing_names(false)
             .build()
     };
     let bus = match open() {
