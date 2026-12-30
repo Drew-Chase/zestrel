@@ -48,6 +48,10 @@
     },
     {
       "name": "Status"
+    },
+    {
+      "name": "Releases",
+      "description": "The versions of the app, for the website. They live on GitHub, and the API looks there every ten minutes."
     }
   ],
   "paths": {
@@ -1665,6 +1669,180 @@
           }
         }
       }
+    },
+    "/releases": {
+      "get": {
+        "operationId": "listReleases",
+        "tags": [
+          "Releases"
+        ],
+        "summary": "What changed in each version",
+        "security": [],
+        "parameters": [
+          {
+            "name": "skip",
+            "in": "query",
+            "description": "How many of the newest to leave out of `releases`.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          {
+            "name": "count",
+            "in": "query",
+            "description": "How many to describe in `releases`. More than 50 count as 50.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 10
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Every version by name, and the chosen ones in full.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Versions"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "GitHub doesn't answer, and never has since the API started.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/releases/latest": {
+      "get": {
+        "operationId": "latestRelease",
+        "tags": [
+          "Releases"
+        ],
+        "summary": "The newest version that is not a preview",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Release"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no version yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "GitHub doesn't answer, and never has since the API started.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/releases/{version}/{file}": {
+      "get": {
+        "operationId": "downloadRelease",
+        "tags": [
+          "Releases"
+        ],
+        "summary": "Download a file of a version",
+        "description": "Passes the file on from GitHub, without a redirect. Interrupted downloads can be continued with `Range`.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "description": "Such as `0.1.0`, or `latest` for the newest one that is not a preview.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "file",
+            "in": "path",
+            "required": true,
+            "description": "The name of the file. `zestrel-v0.1.0-` at the start can be left out.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "windows-x86_64-setup.exe"
+          },
+          {
+            "name": "Range",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file.",
+            "content": {
+              "application/octet-stream": {},
+              "text/plain": {}
+            }
+          },
+          "206": {
+            "description": "The part that was asked for.",
+            "content": {
+              "application/octet-stream": {},
+              "text/plain": {}
+            }
+          },
+          "404": {
+            "description": "There is no such version or file.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "416": {
+            "description": "The file has no such part."
+          },
+          "503": {
+            "description": "GitHub doesn't answer, or 64 downloads are running already.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2696,6 +2874,104 @@
           "key",
           "signature"
         ]
+      },
+      "Version": {
+        "type": "object",
+        "required": [
+          "version",
+          "published",
+          "is_preview"
+        ],
+        "properties": {
+          "version": {
+            "type": "string",
+            "examples": [
+              "0.1.0"
+            ]
+          },
+          "published": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "is_preview": {
+            "type": "boolean",
+            "description": "Nobody is updated to previews."
+          }
+        }
+      },
+      "ReleaseFile": {
+        "type": "object",
+        "required": [
+          "name",
+          "size"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "description": "In bytes."
+          }
+        }
+      },
+      "Release": {
+        "type": "object",
+        "required": [
+          "version",
+          "published",
+          "is_preview",
+          "notes",
+          "files"
+        ],
+        "properties": {
+          "version": {
+            "type": "string",
+            "examples": [
+              "0.1.0"
+            ]
+          },
+          "published": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "is_preview": {
+            "type": "boolean",
+            "description": "Nobody is updated to previews."
+          },
+          "notes": {
+            "type": "string",
+            "description": "Markdown. Empty when nobody wrote any."
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReleaseFile"
+            }
+          }
+        }
+      },
+      "Versions": {
+        "type": "object",
+        "required": [
+          "versions",
+          "releases"
+        ],
+        "properties": {
+          "versions": {
+            "type": "array",
+            "description": "All of them, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/Version"
+            }
+          },
+          "releases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Release"
+            }
+          }
+        }
       }
     }
   },

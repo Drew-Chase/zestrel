@@ -20,6 +20,9 @@ hmac = "0.13"
 iroh-base.workspace = true
 lettre = { version = "0.11", default-features = false, features = ["builder", "hostname", "smtp-transport", "tokio1-rustls", "ring", "webpki-roots"] }
 rand = "0.10"
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider", "stream"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde.workspace = true
 serde_json.workspace = true
 sha1 = "0.11"
 sha2 = "0.11"
@@ -38,7 +41,6 @@ dotenvy = "0.15"
 [dev-dependencies]
 zestrel_client.workspace = true
 tokio = { workspace = true, features = ["rt"] }
-reqwest = { version = "0.13", default-features = false, features = ["json"] }
 
 [build-dependencies]
 chrono = "0.4.45"

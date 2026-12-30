@@ -12,6 +12,7 @@ use util::hosts::Tickets;
 use util::http_error::Error;
 use util::mail::Mailer;
 use util::presence::Presence;
+use util::releases::Releases;
 
 mod routes;
 mod util;
@@ -28,10 +29,11 @@ struct Services {
 	presence: Presence,
 	tickets: Tickets,
 	relay: RelaySettings,
+	releases: Releases,
 }
 
 impl Services {
-	fn new(pool: MySqlPool, mailer: Mailer, relay: RelaySettings) -> Self {
+	fn new(pool: MySqlPool, mailer: Mailer, relay: RelaySettings, releases: Releases) -> Self {
 		Self {
 			pool,
 			mailer,
@@ -39,6 +41,7 @@ impl Services {
 			presence: Presence::default(),
 			tickets: Tickets::default(),
 			relay,
+			releases,
 		}
 	}
 
@@ -50,6 +53,7 @@ impl Services {
 			.app_data(web::Data::new(self.presence.clone()))
 			.app_data(web::Data::new(self.tickets.clone()))
 			.app_data(web::Data::new(self.relay.clone()))
+			.app_data(web::Data::new(self.releases.clone()))
 			.app_data(
 				web::PathConfig::default()
 					.error_handler(|_, _| Error::NotFound("There is nothing here".to_string()).into()),
@@ -83,7 +87,8 @@ pub async fn run() -> Result<()> {
 		"starting on http://{}:{}/", settings.bind_address, settings.port
 	);
 	actix_web::rt::spawn(clean_up_hourly(pool.clone()));
-	let services = Services::new(pool, Mailer::new(settings.mail, DEBUG)?, settings.relay);
+	let mailer = Mailer::new(settings.mail, DEBUG)?;
+	let services = Services::new(pool, mailer, settings.relay, Releases::official());
 	let server = HttpServer::new(move || {
 		App::new()
 			.wrap(middleware::Logger::default())

@@ -8,9 +8,10 @@ use sqlx::MySqlPool;
 
 use crate::Services;
 use crate::util::mail::Mailer;
+use crate::util::releases::Releases;
 
 async fn get(pool: MySqlPool, path: &str) -> (StatusCode, Value) {
-	let services = Services::new(pool, Mailer::Log, super::account_tests::relay());
+	let services = Services::new(pool, Mailer::Log, super::account_tests::relay(), Releases::official());
 	let app = test::init_service(App::new().configure(|cfg| services.register(cfg))).await;
 	let response = test::call_service(&app, test::TestRequest::get().uri(path).to_request()).await;
 	let status = response.status();

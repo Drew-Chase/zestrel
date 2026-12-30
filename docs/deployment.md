@@ -101,6 +101,7 @@ stored for each computer is wrong.
 
 ```sh
 curl https://api.zestrel.app/health                                              # {"status":"ok",...}
+curl 'https://api.zestrel.app/releases?count=1'                                  # {"versions":[...],...}
 curl -o /dev/null -w '%{http_code}\n' https://relay.zestrel.app/ping             # 200
 curl -o /dev/null -w '%{http_code}\n' https://zestrel.app/apps/zestrel_relay     # 404
 ```

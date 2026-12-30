@@ -12740,6 +12740,8 @@ dependencies = [
  "lettre",
  "rand 0.10.5",
  "reqwest 0.13.6",
+ "rustls",
+ "serde",
  "serde_json",
  "sha1",
  "sha2",
