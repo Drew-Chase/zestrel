@@ -17,6 +17,10 @@ struct Way {
     delay: Duration,
     /// From 0 to 1.
     loss: f64,
+    /// How often nothing gets through for a moment, and for how long. Radio networks do that all the time.
+    hiccups: Option<(Duration, Duration)>,
+    /// How much of what it may use the video needs. Little while somebody types.
+    used: f64,
 }
 
 /// Packets wait this long at most before the network throws them away.
@@ -41,7 +45,8 @@ fn network(host: SocketAddr, way: Way) -> (SocketAddr, Arc<AtomicU64>) {
         });
         std::thread::spawn(move || {
             let mut buffer = vec![0; 65536];
-            let mut free_at = Instant::now();
+            let start = Instant::now();
+            let mut free_at = start;
             let mut seed = 0xA5A5_1234_u32;
             loop {
                 // Windows reports earlier unreachable sends here. They don't matter.
@@ -60,6 +65,10 @@ fn network(host: SocketAddr, way: Way) -> (SocketAddr, Arc<AtomicU64>) {
                     continue;
                 }
                 free_at += Duration::from_secs_f64(length as f64 * 8. / way.bits_per_second);
+                if let Some((every, pause)) = way.hiccups {
+                    let since = Duration::from_nanos(((free_at - start).as_nanos() % every.as_nanos()) as u64);
+                    free_at += pause.saturating_sub(since);
+                }
                 let target = if to_host { Some(host) } else { *viewer.lock().unwrap() };
                 if let Some(target) = target {
                     passed.fetch_add(1, Ordering::Relaxed);
@@ -121,7 +130,7 @@ async fn play(way: Way) -> Outcome {
             std::thread::sleep(due.saturating_sub(start.elapsed()));
             let link = link(&to_viewer).unwrap();
             let extra = (link.loss * 2. + 0.05).min(0.4);
-            let bytes = f64::from(link.bits_per_second) * 0.9 / (1. + extra) / 8. / f64::from(FPS);
+            let bytes = f64::from(link.bits_per_second) * 0.9 / (1. + extra) / 8. / f64::from(FPS) * way.used;
             let header = FrameHeader {
                 id,
                 width: 1920,
@@ -160,9 +169,11 @@ async fn play(way: Way) -> Outcome {
     };
     let at = |percent: usize| outcome.times[(outcome.times.len() - 1) * percent / 100];
     eprintln!(
-        "{:.0} Mbit/s, {:.0}% loss: found {:.1} Mbit/s, {} of {} pictures, p50 {:?}, p95 {:?}, {} repaired",
+        "{:.0} Mbit/s, {:.0}% loss, hiccups {:?}, {:.0}% used: found {:.1} Mbit/s, {} of {} pictures, p50 {:?}, p95 {:?}, {} repaired",
         way.bits_per_second / 1e6,
         way.loss * 100.,
+        way.hiccups,
+        way.used * 100.,
         f64::from(link.bits_per_second) / 1e6,
         outcome.times.len(),
         outcome.sent,
@@ -179,6 +190,8 @@ async fn video_adapts_to_the_network() {
         bits_per_second: megabits * 1e6,
         delay: Duration::from_millis(10),
         loss,
+        hiccups: None,
+        used: 1.,
     };
     let (narrow, lossy, wide) = tokio::join!(play(way(6., 0.)), play(way(100., 0.03)), play(way(100., 0.)));
 
@@ -199,4 +212,27 @@ async fn video_adapts_to_the_network() {
     );
     assert!(share(&wide) > 0.99 && at(&wide, 95) < Duration::from_millis(50));
     assert!(wide.link.bits_per_second > 25_000_000, "{:?}", wide.link);
+}
+
+/// Most of the time, a delay has nothing to do with the video. The picture must not get worse each time.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hiccups_of_wifi_dont_spoil_the_picture() {
+    let way = |every, pause, used| Way {
+        bits_per_second: 40e6,
+        delay: Duration::from_millis(25),
+        loss: 0.005,
+        hiccups: Some((Duration::from_millis(every), Duration::from_millis(pause))),
+        used,
+    };
+    let (typing, moving, bad) = tokio::join!(
+        play(way(900, 150, 0.05)),
+        play(way(700, 60, 1.)),
+        play(way(2500, 180, 0.3))
+    );
+    for outcome in [&typing, &moving, &bad] {
+        assert!(outcome.link.bits_per_second > 8_000_000, "{:?}", outcome.link);
+        assert!(outcome.times.len() as f64 > outcome.sent as f64 * 0.9);
+    }
+    // More speed is not worth a queue.
+    assert!(moving.times[moving.times.len() / 2] < Duration::from_millis(60));
 }
