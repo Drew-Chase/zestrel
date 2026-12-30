@@ -5,16 +5,25 @@
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 mod system;
 
-pub use system::{Claim, Presence, claim, start_with_system};
+pub use system::{Claim, Presence, claim, may_start, restart_service, start_with_system};
 
 /// Tells a start by the system from one by the user.
-const QUIETLY: &str = "--background";
+pub const QUIETLY: &str = "--background";
+/// Followed by the process that has to end first, because only one copy may run.
+pub const AFTER: &str = "--after";
 
 /// From the icon, or from a copy that was started later.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Request {
     Open,
     Quit,
+}
+
+pub fn wait_for_predecessor() {
+    let mut arguments = std::env::args().skip_while(|argument| argument != AFTER).skip(1);
+    if let Some(process) = arguments.next().and_then(|process| process.parse().ok()) {
+        system::wait_for(process);
+    }
 }
 
 pub fn was_started_quietly() -> bool {

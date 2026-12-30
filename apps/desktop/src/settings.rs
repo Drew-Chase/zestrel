@@ -61,12 +61,30 @@ impl Settings {
     }
 }
 
-fn path() -> Option<PathBuf> {
+fn folder() -> Option<PathBuf> {
     Some(
         ProjectDirs::from("", "", &identity::program_name())?
             .config_dir()
-            .join("settings.json"),
+            .to_owned(),
     )
+}
+
+fn path() -> Option<PathBuf> {
+    Some(folder()?.join("settings.json"))
+}
+
+/// Keeps a word beside the settings.
+#[cfg(not(target_os = "macos"))]
+pub fn remember(name: &str, word: &str) {
+    let written = folder().map(|folder| fs::create_dir_all(&folder).and_then(|()| fs::write(folder.join(name), word)));
+    if !matches!(written, Some(Ok(()))) {
+        tracing::warn!("{name} wasn't written down");
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn recall(name: &str) -> Option<String> {
+    fs::read_to_string(folder()?.join(name)).ok()
 }
 
 #[cfg(test)]

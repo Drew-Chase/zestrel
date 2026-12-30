@@ -59,6 +59,10 @@ pub struct Shell {
     pub(crate) sessions: HashMap<Uuid, AnyWindowHandle>,
     pub(crate) has_indicator: bool,
     #[cfg(not(target_os = "macos"))]
+    pub(crate) update: crate::updates::Update,
+    #[cfg(not(target_os = "macos"))]
+    pub(crate) updater: Option<(zestrel_update::Source, zestrel_update::Installation)>,
+    #[cfg(not(target_os = "macos"))]
     pub(crate) presence: background::Presence,
     /// The app goes on without it while others may connect.
     window: MainWindow,
@@ -144,6 +148,8 @@ impl Shell {
     fn new(#[cfg(not(target_os = "macos"))] claim: background::Claim, cx: &mut Context<Self>) -> Self {
         let settings = Settings::load();
         Self::open_account(cx);
+        #[cfg(not(target_os = "macos"))]
+        Self::follow_updates(cx);
         // Others should learn right away that this computer is gone.
         cx.on_app_quit(|shell, _| {
             let closing = shell.online().map(|online| online.line.close());
@@ -162,6 +168,10 @@ impl Shell {
             identity: None,
             sessions: HashMap::new(),
             has_indicator: false,
+            #[cfg(not(target_os = "macos"))]
+            update: crate::updates::Update::Impossible,
+            #[cfg(not(target_os = "macos"))]
+            updater: None,
             #[cfg(not(target_os = "macos"))]
             presence: Self::stay_present(claim, cx),
             window: MainWindow::Closed,
@@ -183,6 +193,11 @@ impl Shell {
         })
         .detach();
         presence
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub(crate) fn has_window(&self) -> bool {
+        self.window != MainWindow::Closed
     }
 
     /// Whether others may connect, so the app goes on without windows.
@@ -208,9 +223,14 @@ impl Shell {
                 .online()
                 .and_then(|online| online.overview.as_ref())
                 .is_some_and(|overview| !overview.received.is_empty());
-        let label = match has_news {
-            true => "Friends, new invitation",
-            false => page.label(),
+        #[cfg(not(target_os = "macos"))]
+        let has_update = page == Page::Settings && self.offers_update();
+        #[cfg(target_os = "macos")]
+        let has_update = false;
+        let label = match (has_news, has_update) {
+            (true, _) => "Friends, new invitation",
+            (_, true) => "Settings, new version",
+            _ => page.label(),
         };
         div()
             .id(page.label())
@@ -243,7 +263,7 @@ impl Shell {
                 theme::chalk()
             }))
             .child(page.label())
-            .when(has_news && !is_open, |button| {
+            .when((has_news || has_update) && !is_open, |button| {
                 button.child(
                     div()
                         .absolute()

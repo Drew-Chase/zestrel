@@ -2,7 +2,7 @@ use gpui_kit::{
     AppContext, Context, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
     StatefulInteractiveElement, Styled, TestSupportExt, Toggled, div, img, prelude::FluentBuilder, px, rgba,
 };
-use zestrel_brand::{MAKER, NAME};
+use zestrel_brand::NAME;
 
 use crate::controls::{card, card_title, heading, lead, note, page, small_button};
 use crate::shell::Shell;
@@ -65,10 +65,19 @@ impl Shell {
         });
         let fields = self.online().and_then(|online| online.fields.as_ref());
         let can_host = self.online().is_some_and(|online| online.can_host);
+        // Nobody looks for news at the end of the page.
+        #[cfg(not(target_os = "macos"))]
+        let update_first = !matches!(
+            self.update,
+            crate::updates::Update::Impossible | crate::updates::Update::Newest
+        );
+        #[cfg(target_os = "macos")]
+        let update_first = false;
         page()
             .gap(px(24.))
             .pt(px(if is_roomy { 36. } else { 12. }))
             .child(heading("Settings", is_roomy))
+            .when(update_first, |page| page.child(self.about(cx)))
             .children(account)
             .children(fields.map(|fields| fields.security.clone()))
             .when(!can_host, |page| {
@@ -112,13 +121,16 @@ impl Shell {
                 |shell| shell.settings.system_window_frame ^= true,
                 cx,
             ))
-            .child(
-                card()
-                    .flex_none()
-                    .max_w(px(580.))
-                    .child(card_title(format!("{NAME} {}", env!("CARGO_PKG_VERSION"))))
-                    .child(note(format!("{MAKER}, in early development"))),
-            )
+            .when(!update_first, |page| page.child(self.about(cx)))
+    }
+
+    #[cfg(target_os = "macos")]
+    fn about(&self, _: &mut Context<Self>) -> impl IntoElement + use<> {
+        card()
+            .flex_none()
+            .max_w(px(580.))
+            .child(card_title(format!("{NAME} {}", env!("CARGO_PKG_VERSION"))))
+            .child(note(format!("{}, in early development", zestrel_brand::MAKER)))
     }
 
     fn change_settings(&mut self, change: fn(&mut Self), cx: &mut Context<Self>) {

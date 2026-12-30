@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["apps/*", "crates/*"]
+members = ["apps/*", "crates/*", "tools/packager"]
 exclude = ["spikes"]
 
 [workspace.package]
@@ -17,6 +17,7 @@ zestrel_media = { path = "crates/media" }
 zestrel_net = { path = "crates/net" }
 zestrel_protocol = { path = "crates/protocol" }
 zestrel_session = { path = "crates/session" }
+zestrel_update = { path = "crates/update" }
 
 gpui-kit = "1.1"
 data-encoding = "2"

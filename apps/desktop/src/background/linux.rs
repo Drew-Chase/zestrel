@@ -2,6 +2,8 @@
 //! folder.
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
 use std::{fs, io};
 
 use directories::BaseDirs;
@@ -16,7 +18,58 @@ use super::{QUIETLY, Request, was_started_quietly};
 use crate::assets;
 use crate::identity::program_name;
 
+/// The service that `installer.sh` adds for this user.
+const SERVICE: &str = "zestrel.service";
+/// Asks systemd to try again later.
+const TRY_LATER: i32 = 75;
+/// Long enough to say goodbye to the server.
+const LONGEST_END: Duration = Duration::from_secs(30);
+
 const DOOR: &str = "/app/zestrel/desktop";
+
+/// systemd may start the app before there is a desktop, for example when the user signs in over SSH. Fails with the
+/// program's exit code.
+pub fn may_start() -> Result<(), i32> {
+    if !was_started_quietly() || has_desktop() {
+        return Ok(());
+    }
+    tracing::info!("there is no desktop yet");
+    Err(TRY_LATER)
+}
+
+fn has_desktop() -> bool {
+    let set = |name| std::env::var_os(name).filter(|value| !value.is_empty());
+    match (set("WAYLAND_DISPLAY"), set("XDG_RUNTIME_DIR")) {
+        // The name may be left over from a desktop that ended.
+        (Some(name), Some(folder)) => std::os::unix::net::UnixStream::connect(Path::new(&folder).join(name)).is_ok(),
+        _ => set("DISPLAY").is_some(),
+    }
+}
+
+pub fn wait_for(process: u32) {
+    let (start, path) = (Instant::now(), PathBuf::from(format!("/proc/{process}")));
+    while path.exists() && start.elapsed() < LONGEST_END {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn has_service() -> bool {
+    BaseDirs::new().is_some_and(|folders| folders.config_dir().join("systemd/user").join(SERVICE).exists())
+}
+
+/// Lets systemd replace this copy, if it started it.
+pub fn restart_service() -> bool {
+    let main = Command::new("systemctl")
+        .args(["--user", "show", "--property=MainPID", "--value", SERVICE])
+        .output();
+    let is_ours = main.is_ok_and(|main| main.stdout.trim_ascii() == std::process::id().to_string().as_bytes());
+    // It doesn't wait, because this process ends too.
+    is_ours
+        && Command::new("systemctl")
+            .args(["--user", "--no-block", "restart", SERVICE])
+            .status()
+            .is_ok_and(|status| status.success())
+}
 
 /// Where later copies knock.
 struct Door(UnboundedSender<Request>);
@@ -197,7 +250,19 @@ pub fn start_with_system(is_wanted: bool) {
     let Some(folder) = BaseDirs::new().map(|folders| folders.config_dir().join("autostart")) else {
         return;
     };
-    let program = program().filter(|_| is_wanted);
+    let has_service = has_service();
+    if has_service {
+        let wish = if is_wanted { "enable" } else { "disable" };
+        std::thread::spawn(move || {
+            let done = Command::new("systemctl")
+                .args(["--user", "--quiet", wish, SERVICE])
+                .status();
+            if !done.is_ok_and(|status| status.success()) {
+                tracing::warn!("systemd wasn't told whether to start the app");
+            }
+        });
+    }
+    let program = program().filter(|_| is_wanted && !has_service);
     if let Err(error) = write(&folder, program.as_deref()) {
         tracing::warn!("the desktop wasn't told whether to start the app: {error}");
     }

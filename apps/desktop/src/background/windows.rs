@@ -7,10 +7,13 @@ use tray_icon::menu::{Menu, MenuEvent, MenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, GetLastError, HANDLE};
 use windows::Win32::System::Registry::*;
-use windows::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForSingleObject};
+use windows::Win32::System::Threading::{
+    CreateEventW, INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, SetEvent, WaitForSingleObject,
+};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{HSTRING, PCWSTR, Result};
+use windows::core::{HSTRING, Owned, PCWSTR, Result};
 use zestrel_brand::{APP_ID, NAME};
+use zestrel_update::service::{BY_SERVICE, installed_as};
 
 use super::{QUIETLY, Request, was_started_quietly};
 use crate::assets;
@@ -20,6 +23,32 @@ const OPEN: &str = "open";
 const QUIT: &str = "quit";
 /// Windows starts everything listed here when the user signs in.
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+
+/// Where the user's wish is kept for copies that the service starts.
+const WISH: &str = "StartWithWindows";
+const YES: &str = "1";
+/// Long enough to say goodbye to the server.
+const LONGEST_END: u32 = 30_000;
+
+/// The service starts the app for everybody, but not everybody wants that. Fails with the program's exit code.
+pub fn may_start() -> std::result::Result<(), i32> {
+    let is_by_service = std::env::args().any(|argument| argument == BY_SERVICE);
+    let is_wanted = !is_by_service || read(&format!(r"Software\{NAME}"), WISH).as_deref() == Some(YES);
+    is_wanted.then_some(()).ok_or(0)
+}
+
+/// The service does this itself after an update.
+pub fn restart_service() -> bool {
+    false
+}
+
+pub fn wait_for(process: u32) {
+    unsafe {
+        if let Ok(process) = OpenProcess(PROCESS_SYNCHRONIZE, false, process) {
+            WaitForSingleObject(*Owned::new(process), LONGEST_END);
+        }
+    }
+}
 
 /// The right to be the only running copy.
 /// Later copies trigger this event. As a number, because handles stay on their thread.
@@ -120,13 +149,37 @@ pub fn start_with_system(is_wanted: bool) {
     if cfg!(debug_assertions) {
         return;
     }
-    let command = std::env::current_exe()
-        .ok()
-        .filter(|_| is_wanted)
+    let program = std::env::current_exe().ok();
+    let has_service = program.as_deref().and_then(installed_as).is_some();
+    let command = program
+        .filter(|_| is_wanted && !has_service)
         .map(|program| format!(r#""{}" {QUIETLY}"#, program.display()));
-    if let Err(error) = write(RUN, NAME, command.as_deref()) {
+    let wish = is_wanted.then_some(YES).filter(|_| has_service);
+    let written = write(RUN, NAME, command.as_deref()).and_then(|()| write(&format!(r"Software\{NAME}"), WISH, wish));
+    if let Err(error) = written {
         tracing::warn!("Windows didn't remember whether to start the app: {error}");
     }
+}
+
+fn read(list: &str, name: &str) -> Option<String> {
+    let (list, name) = (HSTRING::from(list), HSTRING::from(name));
+    let mut text = [0u16; 512];
+    let mut size = size_of_val(&text) as u32;
+    let data = Some(text.as_mut_ptr().cast());
+    unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            &list,
+            &name,
+            RRF_RT_REG_SZ,
+            None,
+            data,
+            Some(&mut size),
+        )
+    }
+    .ok()
+    .ok()?;
+    Some(String::from_utf16_lossy(&text[..(size as usize / 2).saturating_sub(1)]))
 }
 
 fn write(list: &str, name: &str, command: Option<&str>) -> Result<()> {
@@ -156,26 +209,7 @@ mod tests {
     fn windows_remembers_what_to_start() {
         let list = format!(r"Software\{NAME} Test {}", std::process::id());
         let path = HSTRING::from(list.as_str());
-        let read = || {
-            let mut text = [0u16; 99];
-            let mut size = size_of_val(&text) as u32;
-            let data = Some(text.as_mut_ptr().cast());
-            let name = HSTRING::from("app");
-            let result = unsafe {
-                RegGetValueW(
-                    HKEY_CURRENT_USER,
-                    &path,
-                    &name,
-                    RRF_RT_REG_SZ,
-                    None,
-                    data,
-                    Some(&mut size),
-                )
-            };
-            result
-                .is_ok()
-                .then(|| String::from_utf16_lossy(&text[..size as usize / 2 - 1]))
-        };
+        let read = || super::read(&list, "app");
         write(&list, "app", None).unwrap();
         assert_eq!(read(), None);
         write(&list, "app", Some(r#""C:\Ä b\z.exe" -x"#)).unwrap();

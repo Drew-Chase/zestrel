@@ -19,6 +19,8 @@ mod settings;
 mod shell;
 mod sign_in;
 mod theme;
+#[cfg(not(target_os = "macos"))]
+mod updates;
 mod video;
 mod window_frame;
 
@@ -41,6 +43,12 @@ fn main() {
         )
         .with_writer(std::io::stderr)
         .init();
+    #[cfg(not(target_os = "macos"))]
+    background::wait_for_predecessor();
+    #[cfg(not(target_os = "macos"))]
+    if let Err(reason) = background::may_start() {
+        std::process::exit(reason);
+    }
     #[cfg(not(target_os = "macos"))]
     let Some(claim) = background::claim() else {
         return;
