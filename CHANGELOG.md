@@ -7,29 +7,55 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.0-beta.4] - 2026-12-30
+
+Portable versions leave nothing behind, and the Linux installer can remove everything.
+
 ### Added
 
-- The login screen, the lock screen and admin prompts of Windows, for your own computers. An admin turns this on once in the
-  settings. Friends never see these screens.
-- A Ctrl+Alt+Del button while you control a computer that allows it.
 - `--uninstall --purge` for the Linux installer, which also removes the settings and the sign-in.
+
+### Changed
+
+- Portable versions keep the settings and the sign-in in their own folder. Sign in once more after updating one. Don't
+  give the folder to others: whoever has it is signed in as you.
+- Uninstalling on Linux closes Zestrel first when it is still open.
+
+## [0.2.0-beta.3] - 2026-12-30
+
+A tidier look.
 
 ### Changed
 
 - Everything is more compact, and what is selected is easier to read.
 - The Linux installer downloads from zestrel.app.
 - Portable versions no longer start when you sign in to the computer, unless you turn that on in the settings.
-- Portable versions keep the settings and the sign-in in their own folder. Sign in once more after updating one. Don't
-  give the folder to others: whoever has it is signed in as you.
 
 ### Fixed
 
 - A portable version no longer changes whether an installed one starts by itself.
 - Pictures have smooth edges.
+
+## [0.2.0-beta.2] - 2026-12-30
+
+Better sessions over networks that hiccup.
+
+### Fixed
+
 - The picture no longer stays fuzzy after short hiccups of the network.
 - A still picture becomes sharp on slow connections and large monitors too, and full pictures survive more lost packets.
 - Keys are no longer repeated on Linux computers when the network stands still while they are pressed.
 - On Hyprland, full screen no longer switches HDR off and on, which made monitors go dark for seconds.
+
+## [0.2.0-beta.1] - 2026-12-30
+
+Your own Windows computers can now be controlled at their login screen too. This part is new and little tested.
+
+### Added
+
+- The login screen, the lock screen and admin prompts of Windows, for your own computers. An admin turns this on once in the
+  settings. Friends never see these screens.
+- A Ctrl+Alt+Del button while you control a computer that allows it.
 
 ## [0.1.0] - 2026-12-30
 
@@ -58,5 +84,9 @@ Windows don't work yet. There is no download for macOS.
 - Portable versions for Windows and Linux.
 - Automatic updates, which are only installed when their signature is right.
 
-[Unreleased]: https://github.com/Drew-Chase/zestrel/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/Drew-Chase/zestrel/compare/v0.2.0-beta.4...HEAD
+[0.2.0-beta.4]: https://github.com/Drew-Chase/zestrel/compare/v0.2.0-beta.3...v0.2.0-beta.4
+[0.2.0-beta.3]: https://github.com/Drew-Chase/zestrel/compare/v0.2.0-beta.2...v0.2.0-beta.3
+[0.2.0-beta.2]: https://github.com/Drew-Chase/zestrel/compare/v0.2.0-beta.1...v0.2.0-beta.2
+[0.2.0-beta.1]: https://github.com/Drew-Chase/zestrel/compare/v0.1.0...v0.2.0-beta.1
 [0.1.0]: https://github.com/Drew-Chase/zestrel/releases/tag/v0.1.0
