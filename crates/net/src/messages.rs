@@ -10,6 +10,8 @@ pub enum ToHost {
     Choose { screen: String },
     /// A picture is missing. Only one that needs no earlier picture helps.
     Keyframe,
+    /// Do what Ctrl+Alt+Del does. Only for hosts that said [`ToViewer::TakesAttention`].
+    Attention,
     /// One that this version doesn't know yet.
     #[serde(other)]
     Unknown,
@@ -27,6 +29,8 @@ pub enum ToViewer {
     Cursor {
         cursor: Cursor,
     },
+    /// This host can do what Ctrl+Alt+Del does.
+    TakesAttention,
     /// Nothing moves any more, and this was the last picture. Otherwise nobody would notice that it was lost.
     Still {
         frame: u32,

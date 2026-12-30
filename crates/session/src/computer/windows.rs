@@ -5,7 +5,7 @@ use std::sync::{Mutex, PoisonError};
 use windows::Win32::System::Power::{ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use zestrel_media::Display;
+use zestrel_media::{Display, follow_desktop};
 use zestrel_net::{Cursor, MouseButton};
 
 use crate::keys;
@@ -211,8 +211,9 @@ fn press_key(key: u16, is_down: bool) {
 }
 
 fn inject(input: INPUT) {
-    // Fails while a window of an administrator is in front.
-    if unsafe { SendInput(&[input], size_of::<INPUT>() as i32) } == 0 {
+    let send = || unsafe { SendInput(&[input], size_of::<INPUT>() as i32) } != 0;
+    // It fails when another desktop came to the front, or a window of an administrator.
+    if !send() && !(follow_desktop() && send()) {
         tracing::debug!("Windows didn't take the input");
     }
 }

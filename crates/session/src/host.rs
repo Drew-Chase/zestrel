@@ -42,6 +42,7 @@ pub trait Desk: Send + Sync + 'static {
 pub enum Wish {
     Screen(String),
     Keyframe,
+    Attention,
 }
 
 /// The way from a screen to its viewer.
@@ -273,6 +274,7 @@ async fn read_wishes(mut stream: RecvStream, wishes: mpsc::SyncSender<Wish>) -> 
         let wish = match read_message(&mut stream).await? {
             ToHost::Choose { screen } => Wish::Screen(screen),
             ToHost::Keyframe => Wish::Keyframe,
+            ToHost::Attention => Wish::Attention,
             ToHost::Unknown => continue,
         };
         // More than that at once is nonsense.

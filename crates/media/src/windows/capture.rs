@@ -6,10 +6,10 @@ use windows::Win32::Foundation::{POINT, RECT};
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
-use windows::Win32::System::StationsAndDesktops::*;
 use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CMONITORS};
 use windows::core::Interface;
 
+use super::desktop::follow_desktop;
 use super::gpu::Gpu;
 use crate::{Area, Changes};
 
@@ -120,21 +120,6 @@ pub fn displays() -> Result<Vec<Display>> {
     }
     found.sort_by_key(|display| (!display.is_main(), display.left, display.top));
     Ok(found)
-}
-
-/// Lets this thread see and use whichever desktop is in front: the user's, the login screen, or an admin prompt.
-/// The last two only work for the system itself.
-fn follow_desktop() {
-    unsafe {
-        let access = DESKTOP_ACCESS_FLAGS(0x1000_0000); // Everything this user may do.
-        let Ok(desktop) = OpenInputDesktop(DF_ALLOWOTHERACCOUNTHOOK, false, access) else {
-            return;
-        };
-        // The thread keeps using the desktop, so its handle stays open when this works.
-        if SetThreadDesktop(desktop).is_err() {
-            let _ = CloseDesktop(desktop);
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

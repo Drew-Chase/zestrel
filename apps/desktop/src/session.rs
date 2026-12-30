@@ -70,6 +70,8 @@ pub struct SessionWindow {
     grab: Option<crate::keyboard::Grab>,
     /// The user took the keyboard back, to reach this desktop's own shortcuts.
     is_keyboard_here: bool,
+    /// Whether the other computer can do what Ctrl+Alt+Del does.
+    takes_attention: bool,
     is_bar_wanted: bool,
     has_system_frame: bool,
     may_drag_window: bool,
@@ -201,6 +203,7 @@ impl SessionWindow {
             #[cfg(not(target_os = "macos"))]
             grab: None,
             is_keyboard_here: false,
+            takes_attention: false,
             is_bar_wanted: false,
             has_system_frame,
             may_drag_window: false,
@@ -215,6 +218,7 @@ impl SessionWindow {
 
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.visit = None;
+        self.takes_attention = false;
         self.state = State::Connecting;
         self.is_keyboard_here = false;
         let (line, device) = (self.line.clone(), self.device);
@@ -255,6 +259,7 @@ impl SessionWindow {
                 self.shown = shown;
             }
             Event::Cursor(cursor) => self.cursor = pointer(cursor).unwrap_or(self.cursor),
+            Event::TakesAttention => self.takes_attention = true,
             Event::Ended(ended) => self.end(reason(ended), window, cx),
         }
         cx.notify();
@@ -456,6 +461,13 @@ impl SessionWindow {
         self.focus.focus(window, cx);
     }
 
+    fn ask_attention(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(visit) = &self.visit {
+            visit.ask_attention();
+        }
+        self.focus.focus(window, cx);
+    }
+
     fn toggle_fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.is_bar_wanted = false;
         window.toggle_fullscreen();
@@ -506,6 +518,13 @@ impl SessionWindow {
             .gap(px(8.))
             .px(px(12.))
             .children(monitors)
+            .when(self.is_live() && self.takes_attention, |controls| {
+                controls.child(
+                    bar_button("attention", "Ctrl+Alt+Del")
+                        .on_click(cx.listener(|this, _, window, cx| this.ask_attention(window, cx)))
+                        .test_support(),
+                )
+            })
             .when(self.is_live(), |controls| {
                 controls.child(
                     bar_button("full screen", size)

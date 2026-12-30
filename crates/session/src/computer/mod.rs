@@ -37,7 +37,11 @@ const LONGEST_QUEUE: f64 = 0.04;
 pub struct ThisComputer {
     hands: Hands,
     held: Mutex<Held>,
+    attention: Option<Attention>,
 }
+
+/// Does what Ctrl+Alt+Del does. Windows doesn't let ordinary programs press that.
+type Attention = Box<dyn Fn() + Send + Sync>;
 
 impl ThisComputer {
     /// Fails if its screen can't be shown, or its mouse and keyboard can't be used.
@@ -47,7 +51,15 @@ impl ThisComputer {
         Ok(Self {
             hands: Hands::default(),
             held: Mutex::default(),
+            attention: None,
         })
+    }
+
+    /// For the system itself, which can press Ctrl+Alt+Del.
+    #[cfg(windows)]
+    pub fn with_attention(mut self, attention: impl Fn() + Send + Sync + 'static) -> Self {
+        self.attention = Some(Box::new(attention));
+        self
     }
 }
 
@@ -68,6 +80,9 @@ impl Desk for ThisComputer {
             was_shown: false,
         };
         let _hands = Letting(self);
+        if self.attention.is_some() {
+            show.stage.tell(ToViewer::TakesAttention);
+        }
         while !show.stage.is_over() {
             let started = Instant::now();
             match show.one_screen(self) {
@@ -75,7 +90,7 @@ impl Desk for ThisComputer {
                 Err(error) if show.stage.is_over() => tracing::debug!("stopped: {error:#}"),
                 Err(error) if show.was_shown || system::is_blocked() => {
                     tracing::debug!("the screen can't be captured right now: {error:#}");
-                    show.take_wishes();
+                    show.take_wishes(self);
                     thread::sleep(RETRY_AFTER.saturating_sub(started.elapsed()));
                 }
                 Err(error) => return Err(error),
@@ -137,12 +152,17 @@ struct Showing {
 
 impl Showing {
     /// Returns whether a keyframe is wanted. Other wishes are remembered.
-    fn take_wishes(&mut self) -> bool {
+    fn take_wishes(&mut self, computer: &ThisComputer) -> bool {
         let mut keyframe = false;
         for wish in self.stage.wishes() {
             match wish {
                 Wish::Screen(screen) => self.chosen = Some(screen),
                 Wish::Keyframe => keyframe = true,
+                Wish::Attention => {
+                    if let Some(attention) = &computer.attention {
+                        attention();
+                    }
+                }
             }
         }
         keyframe
@@ -189,7 +209,7 @@ impl Showing {
             changes.add_all(&capture.wait(patience)?.picture);
             has_picture |= !changes.is_empty();
             self.tell_cursor();
-            wants_keyframe |= self.take_wishes();
+            wants_keyframe |= self.take_wishes(computer);
             if self.chosen.as_ref() != Some(&display.name) {
                 return Ok(());
             }

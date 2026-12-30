@@ -46,6 +46,8 @@ pub enum Event {
         shown: String,
     },
     Cursor(Cursor),
+    /// [`Visit::ask_attention`] works.
+    TakesAttention,
     /// The last event.
     Ended(Ended),
 }
@@ -118,6 +120,11 @@ impl Visit {
 
     pub fn choose(&self, screen: String) {
         let _ = self.wishes.send(ToHost::Choose { screen });
+    }
+
+    /// Presses Ctrl+Alt+Del there.
+    pub fn ask_attention(&self) {
+        let _ = self.wishes.send(ToHost::Attention);
     }
 
     pub fn act(&self, input: Input) {
@@ -226,6 +233,7 @@ impl Watch {
             let event = match read_message(&mut stream).await? {
                 ToViewer::Screens { screens, shown } => Event::Screens { screens, shown },
                 ToViewer::Cursor { cursor } => Event::Cursor(cursor),
+                ToViewer::TakesAttention => Event::TakesAttention,
                 ToViewer::Still { frame } => {
                     let (last_good, asking) = (last_good.clone(), self.asking.clone());
                     tokio::spawn(async move {
