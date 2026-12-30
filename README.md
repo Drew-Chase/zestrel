@@ -11,14 +11,14 @@ Connections go straight from one computer to the other and are encrypted end to 
 
 ## Installing
 
-Everything is on the [releases page](https://github.com/Drew-Chase/zestrel/releases).
+Get it at [zestrel.app/download](https://zestrel.app/download/). What changed is in the [changelog](https://zestrel.app/changelog/).
 
 **Windows:** run the file ending in `setup.exe`. Windows warns about an unknown publisher, because Zestrel isn't signed yet.
 
 **Linux:**
 
 ```sh
-curl -fsSL https://github.com/Drew-Chase/zestrel/releases/latest/download/installer.sh | sh
+curl -fsSL https://zestrel.app/install.sh | sh
 ```
 
 Both start Zestrel in the background when you sign in and keep it up to date. The portable versions need no installation.

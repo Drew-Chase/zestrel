@@ -5,10 +5,11 @@ on:
     branches: [master]
     paths:
       - "website/**"
+      # These two are part of it.
+      - "installer.sh"
+      - "docs/latency.md"
       - "tools/deploy.sh"
       - ".github/workflows/deploy-website.yml"
-  # A release calls this, so the page offers the new version.
-  workflow_call:
   workflow_dispatch:
 
 permissions:

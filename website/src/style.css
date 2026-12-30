@@ -27,14 +27,248 @@ body::before {
 }
 
 @utility card {
-  border: 2px solid rgb(255 255 255 / 0.12);
-  border-radius: 1.75rem;
+  border: 1px solid rgb(255 255 255 / 0.12);
+  border-radius: 1.25rem;
   background: rgb(14 11 36 / 0.72);
 }
 
 /* From Ember to Volt the long way round, through pink and violet. */
 @utility flight {
   background: linear-gradient(90deg, #ff6a3d, #fe3f80, #da3ac4, #9f49f2, #4a5cff);
+}
+
+@layer components {
+  .button {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 0.5rem;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    padding: 0.55rem 1.25rem;
+    font-weight: 600;
+    cursor: pointer;
+    outline-offset: 3px;
+    transition: color 0.15s, background-color 0.15s, border-color 0.15s;
+  }
+
+  .button-main {
+    background: var(--color-ember);
+    color: var(--color-night);
+
+    &:hover {
+      background: var(--color-chalk);
+    }
+  }
+
+  .button-quiet {
+    border-color: rgb(255 255 255 / 0.2);
+    background: rgb(255 255 255 / 0.08);
+
+    &:hover {
+      background: rgb(255 255 255 / 0.2);
+    }
+  }
+
+  .link {
+    color: var(--color-chalk);
+    font-weight: 600;
+    text-decoration: underline;
+    text-decoration-color: rgb(255 255 255 / 0.35);
+    text-underline-offset: 4px;
+
+    &:hover {
+      color: var(--color-ember);
+    }
+  }
+
+  .nav {
+    border-radius: 999px;
+    padding: 0.4rem 0.85rem;
+    color: var(--color-haze);
+
+    &:hover,
+    &[aria-current] {
+      background: rgb(255 255 255 / 0.1);
+      color: var(--color-chalk);
+    }
+  }
+
+  .badge {
+    border-radius: 999px;
+    background: rgb(255 255 255 / 0.12);
+    padding: 0.15rem 0.6rem;
+    font-family: var(--font-sans);
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1.25rem;
+  }
+
+  .badge-newest {
+    background: var(--color-volt);
+    color: white;
+  }
+
+  .files {
+    display: grid;
+    gap: 0.4rem;
+    margin-top: 1.25rem;
+    color: var(--color-haze);
+
+    & [data-size] {
+      color: var(--color-haze);
+      font-weight: 400;
+    }
+  }
+
+  .own {
+    border-color: rgb(255 255 255 / 0.35);
+  }
+
+  /* The list of versions: beside the page, or a row above it on small screens. It has to cover what scrolls below. */
+  .versions {
+    background: rgb(14 11 36 / 0.92);
+    backdrop-filter: blur(8px);
+    scrollbar-width: thin;
+    scrollbar-color: rgb(255 255 255 / 0.25) transparent;
+
+    &:has(ol:empty) {
+      visibility: hidden;
+    }
+  }
+
+  .version {
+    display: block;
+    border-radius: 0.85rem;
+    padding: 0.4rem 0.75rem;
+    font-weight: 600;
+    white-space: nowrap;
+
+    &:hover {
+      background: rgb(255 255 255 / 0.1);
+    }
+
+    /* Deep enough for light text, as in the app. */
+    &[aria-current] {
+      background: linear-gradient(135deg, #c93a16, #be2472);
+
+      & span {
+        color: var(--color-chalk);
+      }
+    }
+  }
+
+  /* Text written in Markdown. */
+  .notes {
+    color: var(--color-haze);
+    line-height: 1.6;
+
+    & > * + * {
+      margin-top: 1rem;
+    }
+
+    & h1,
+    & h2,
+    & h3 {
+      margin-top: 1.75rem;
+      color: var(--color-chalk);
+      font-weight: 700;
+    }
+
+    & > :first-child {
+      margin-top: 0;
+    }
+
+    & h3::before {
+      display: inline-block;
+      margin-right: 0.6rem;
+      border-radius: 999px;
+      background: var(--kind, var(--color-haze));
+      width: 0.6rem;
+      height: 0.6rem;
+      content: "";
+    }
+
+    & h3[data-kind="added"] {
+      --kind: #5cf2a5;
+    }
+
+    & h3[data-kind="changed"] {
+      --kind: #8b97ff;
+    }
+
+    & h3[data-kind="fixed"] {
+      --kind: var(--color-ember);
+    }
+
+    & h3:is([data-kind="removed"], [data-kind="deprecated"], [data-kind="security"]) {
+      --kind: #fe3f80;
+    }
+
+    & ul,
+    & ol {
+      display: grid;
+      gap: 0.5rem;
+      padding-left: 1.25rem;
+      list-style: disc;
+    }
+
+    & ol {
+      list-style: decimal;
+    }
+
+    & li::marker {
+      color: rgb(255 255 255 / 0.4);
+    }
+
+    & strong {
+      color: var(--color-chalk);
+      font-weight: 600;
+    }
+
+    & code,
+    & pre {
+      border-radius: 0.4rem;
+      background: rgb(255 255 255 / 0.1);
+      padding: 0.1rem 0.35rem;
+      color: var(--color-chalk);
+      font-size: 0.875em;
+      overflow-wrap: anywhere;
+    }
+
+    & pre {
+      padding: 0.75rem 1rem;
+      white-space: pre-wrap;
+    }
+
+    & table {
+      display: block;
+      width: 100%;
+      overflow-x: auto;
+    }
+
+    & :is(td, th) {
+      border-bottom: 1px solid rgb(255 255 255 / 0.12);
+      padding: 0.4rem 1.25rem 0.4rem 0;
+      text-align: left;
+    }
+  }
+
+  .notes-long {
+    & h1,
+    & h2 {
+      font-family: var(--font-display);
+    }
+
+    & h1 {
+      font-size: 1.6rem;
+      line-height: 1.25;
+
+      &:not(:first-child) {
+        margin-top: 3.5rem;
+      }
+    }
+  }
 }
 
 .wing {

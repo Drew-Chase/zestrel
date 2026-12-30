@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <!--head-->
+    <title>Changelog of Zestrel</title>
+    <meta name="description" content="What changed in every version of Zestrel, the low-latency remote desktop." />
+    <meta property="og:title" content="Changelog of Zestrel" />
+    <meta property="og:url" content="https://zestrel.app/changelog/" />
+    <link rel="canonical" href="https://zestrel.app/changelog/" />
+    <script type="module" src="/src/changelog.js"></script>
+  </head>
+  <body class="flex min-h-screen flex-col font-sans text-chalk antialiased">
+    <div class="mx-auto flex w-full max-w-6xl flex-1 flex-col px-5 sm:px-6">
+      <!--header-->
+      <main class="flex-1 pt-8 pb-20 sm:pt-14">
+        <h1 class="font-display text-4xl font-extrabold sm:text-5xl">Changelog</h1>
+        <p class="mt-4 max-w-2xl text-lg text-pretty text-haze">Everything that changed, newest first. Previews are for trying things early, and nobody is updated to them.</p>
+        <div class="mt-9 grid items-start gap-4 lg:grid-cols-[12rem_minmax(0,1fr)] lg:gap-8">
+          <nav aria-label="Versions" class="card versions sticky top-3 z-10 min-w-0 overflow-auto p-1.5 lg:top-6 lg:max-h-[calc(100vh-3rem)]">
+            <ol id="versions" class="flex gap-1 lg:flex-col"></ol>
+          </nav>
+          <div class="min-w-0">
+            <div id="changes" class="grid gap-4"></div>
+            <div id="end"></div>
+            <p id="state" class="flex min-h-10 items-center justify-center pt-8 text-haze" role="status"><noscript>This page needs JavaScript to look up the versions.</noscript></p>
+          </div>
+        </div>
+      </main>
+      <!--footer-->
+    </div>
+  </body>
+</html>

@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <!--head-->
+    <title>Download Zestrel for Windows and Linux</title>
+    <meta name="description" content="Download Zestrel, a low-latency remote desktop, for Windows and Linux." />
+    <meta property="og:title" content="Download Zestrel" />
+    <meta property="og:url" content="https://zestrel.app/download/" />
+    <link rel="canonical" href="https://zestrel.app/download/" />
+    <script type="module" src="/src/download.js"></script>
+  </head>
+  <body class="flex min-h-screen flex-col font-sans text-chalk antialiased">
+    <div class="mx-auto flex w-full max-w-6xl flex-1 flex-col px-5 sm:px-6">
+      <!--header-->
+      <main class="flex-1 pt-8 pb-20 sm:pt-14">
+        <h1 class="font-display text-4xl font-extrabold sm:text-5xl">Download</h1>
+        <p id="about" class="mt-4 min-h-7 max-w-2xl text-lg text-pretty text-haze" aria-live="polite">Install it on both computers and sign in with the same account.</p>
+
+        <div class="mt-9 grid items-start gap-4 lg:grid-cols-2">
+          <section id="windows" class="card system min-w-0 scroll-mt-6 p-5 sm:p-7">
+            <h2 class="flex items-center gap-3 font-display text-xl font-bold">
+              <svg viewBox="0 0 24 24" class="size-6 fill-current" aria-hidden="true"><path d="M3 5.5 10.4 4.5v7.1H3zM11.3 4.4 21 3v8.6h-9.7zM3 12.4h7.4v7.1L3 18.5zM11.3 12.4H21V21l-9.7-1.4z" /></svg>
+              Windows <span data-own hidden class="badge badge-newest">Your system</span>
+            </h2>
+            <p class="mt-3 text-haze">Installs for all users, keeps itself up to date, and can be reached from the moment you sign in.</p>
+            <a href="%API%/releases/latest/windows-x86_64-setup.exe" data-file="windows-x86_64-setup.exe" class="button button-main mt-5">Download the installer <span data-size class="font-normal"></span></a>
+            <ul class="files">
+              <li><a class="link" href="%API%/releases/latest/windows-x86_64-setup.msi" data-file="windows-x86_64-setup.msi">MSI package <span data-size></span></a> for managed computers</li>
+              <li><a class="link" href="%API%/releases/latest/windows-x86_64-portable.zip" data-file="windows-x86_64-portable.zip">Portable .zip <span data-size></span></a> without installing</li>
+            </ul>
+            <p class="mt-5 text-sm text-haze">Windows warns about an unknown publisher, because Zestrel isn't signed yet. Choose "More info", then "Run anyway".</p>
+          </section>
+
+          <section id="linux" class="card system min-w-0 scroll-mt-6 p-5 sm:p-7">
+            <h2 class="flex items-center gap-3 font-display text-xl font-bold">
+              <svg viewBox="0 0 24 24" class="size-6 fill-none stroke-current stroke-2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="16" rx="3" /><path d="m7 9 3 3-3 3M12.5 15H17" /></svg>
+              Linux <span data-own hidden class="badge badge-newest">Your system</span>
+            </h2>
+            <p class="mt-3 text-haze">Run this in a terminal, without sudo. It installs for your user and keeps itself up to date.</p>
+            <div class="mt-5 flex items-center gap-2 rounded-xl border border-chalk/12 bg-night p-1.5 pl-4">
+              <code id="command" tabindex="0" aria-label="Command to install Zestrel on Linux" class="min-w-0 flex-1 py-1.5 text-sm [overflow-wrap:anywhere] select-all">curl -fsSL https://zestrel.app/install.sh | sh</code>
+              <button id="copy" type="button" hidden class="button button-quiet text-sm" aria-live="polite">Copy</button>
+            </div>
+            <ul class="files">
+              <li><a class="link" href="%API%/releases/latest/linux-x86_64-portable.tar.gz" data-file="linux-x86_64-portable.tar.gz">Portable .tar.gz <span data-size></span></a> without installing</li>
+              <li><a class="link" href="/install.sh">The script</a> to read it first</li>
+            </ul>
+            <p class="mt-5 text-sm text-haze">Any desktop can connect to other computers. To let others connect to this one, it has to run Hyprland for now.</p>
+          </section>
+
+          <section id="macos" class="card system min-w-0 scroll-mt-6 p-5 sm:p-7">
+            <h2 class="flex items-center gap-3 font-display text-xl font-bold">
+              <svg viewBox="0 0 24 24" class="size-6 fill-none stroke-current stroke-2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="11" rx="2" /><path d="M2 19.5h20" /></svg>
+              macOS <span data-own hidden class="badge badge-newest">Your system</span>
+            </h2>
+            <p class="mt-3 text-haze">There is no download yet. It comes after Windows and Linux.</p>
+          </section>
+
+          <section class="card min-w-0 p-5 sm:p-7">
+            <h2 class="font-display text-xl font-bold">Good to know</h2>
+            <p class="mt-3 text-haze">
+              Both need a 64-bit PC (x86-64). You can compare your download with the
+              <a class="link" href="%API%/releases/latest/SHA256SUMS.txt">checksums</a>. Older versions and previews are in the
+              <a class="link" href="/changelog/">changelog</a>.
+            </p>
+          </section>
+        </div>
+      </main>
+      <!--footer-->
+    </div>
+  </body>
+</html>

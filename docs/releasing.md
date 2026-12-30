@@ -39,8 +39,12 @@ each installer on GitHub's computers, and publishes only when all of that works.
 `v0.2.0-beta.1`, become prereleases, which nobody is updated to. Started by hand on GitHub, the workflow builds and
 tests without publishing.
 
-Afterwards it publishes the website again, whose downloads carry the version from `Cargo.toml`. Prereleases skip that, so
-don't change the website while `Cargo.toml` has the version of one.
+The website needs nothing: it asks the API, which looks at GitHub every ten minutes. Notes written or changed on the release's
+page on GitHub reach the [changelog](https://zestrel.app/changelog/) the same way. It lists prereleases too, marked as previews.
+
+People never have to visit GitHub: the API passes the files on, under `https://api.zestrel.app/releases/VERSION/FILE`. The version
+may be `latest`, and the file may leave out `zestrel-vVERSION-`, so those links never change. `https://zestrel.app/install.sh` is
+`installer.sh` from `master`. The app itself still updates from GitHub, where it checks the signature.
 
 ## What gets installed
 

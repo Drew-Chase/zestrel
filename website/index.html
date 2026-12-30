@@ -1,54 +1,43 @@
 <!doctype html>
 <html lang="en">
   <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!--head-->
     <title>Zestrel: low-latency remote desktop</title>
     <meta name="description" content="A remote desktop for gaming and remote work on Windows, macOS and Linux. In early development." />
-    <meta name="theme-color" content="#0e0b24" />
     <meta property="og:title" content="Zestrel" />
     <meta property="og:description" content="Low-latency remote desktop for gaming and remote work. In early development." />
     <meta property="og:url" content="https://zestrel.app/" />
     <link rel="canonical" href="https://zestrel.app/" />
-    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="/src/style.css" />
+    <script type="module" src="/src/home.js"></script>
   </head>
   <body class="overflow-x-hidden font-sans text-chalk antialiased">
-    <div class="mx-auto max-w-7xl px-6">
-      <header class="relative z-10 flex items-center justify-between py-6">
-        <a href="/" class="flex items-center gap-3 font-display text-lg font-bold">
-          <img src="/icon.svg" alt="" class="size-10" />
-          <span>
-            Zestrel
-            <span class="block font-sans text-sm font-normal text-haze">A Drew Chase App</span>
-          </span>
-        </a>
-        <a href="https://github.com/Drew-Chase/zestrel" class="card px-5 py-2.5 font-semibold hover:border-chalk/40">GitHub</a>
-      </header>
+    <div class="mx-auto max-w-6xl px-5 sm:px-6">
+      <!--header-->
 
       <main>
         <section class="relative flex flex-col gap-6 pt-10 pb-20 lg:min-h-[42rem] lg:flex-row lg:items-center lg:py-0">
           <div class="relative z-10 lg:w-[54%]">
-            <h1 class="font-display text-4xl leading-[1.12] font-extrabold text-balance sm:text-5xl xl:text-6xl">Your own computer, wherever you sit</h1>
-            <p class="mt-7 max-w-lg text-xl text-pretty text-haze">
+            <h1 class="font-display text-4xl leading-[1.12] font-extrabold text-balance sm:text-5xl">Your own computer, wherever you sit</h1>
+            <p class="mt-6 max-w-lg text-lg text-pretty text-haze">
               Zestrel is a remote desktop for Windows and Linux, built to be fast enough for games. It is in early development:
               seeing and controlling another computer works, while sound, controllers and file copying are still to come.
             </p>
-            <div class="mt-9 flex flex-wrap gap-4">
-              <a href="%DOWNLOADS%-windows-x86_64-setup.exe" class="rounded-full bg-ember px-7 py-3.5 text-lg font-semibold text-night outline-offset-4 transition-colors hover:bg-chalk">Download for Windows</a>
-              <a href="#download" class="rounded-full border-2 border-chalk/40 bg-night/60 px-7 py-3 text-lg font-semibold outline-offset-4 transition-colors hover:border-chalk">Linux and more</a>
+            <div class="mt-8 flex flex-wrap gap-3">
+              <a id="get" href="/download/" class="button button-main">Download</a>
+              <a id="others" href="/download/" hidden class="button button-quiet">Other systems</a>
             </div>
+            <p id="newest" class="mt-4 min-h-6 text-haze"></p>
           </div>
           <img src="/src/art/wing.webp" alt="" width="1200" height="1200" class="wing mx-auto w-full max-w-md lg:absolute lg:top-0 lg:left-[52%] lg:w-[46rem] lg:max-w-none" />
         </section>
 
-        <section class="card relative p-7 sm:p-12">
-          <h2 class="font-display text-6xl font-extrabold sm:text-8xl">4.2 ms</h2>
-          <p class="mt-6 max-w-2xl text-xl text-pretty text-haze">
+        <section class="card relative p-6 sm:p-9">
+          <h2 class="font-display text-5xl font-extrabold sm:text-7xl">4.2 ms</h2>
+          <p class="mt-6 max-w-2xl text-lg text-pretty text-haze">
             The median time in our first test, from a 1080p screen changing to the frame being ready on the viewer's
             graphics card. It ran on one PC with an NVIDIA GPU, so a real network and your monitor add to it.
           </p>
-          <div class="flight mt-10 h-5 rounded-full"></div>
+          <div class="flight mt-8 h-4 rounded-full"></div>
           <dl class="mt-5 grid gap-5 sm:grid-cols-[18fr_10fr_13fr]">
             <div>
               <dt class="text-haze">Capture and encode</dt>
@@ -65,78 +54,37 @@
           </dl>
           <p class="mt-6 text-haze">
             Medians of each step, so they don't add up exactly.
-            <a class="font-semibold text-chalk underline underline-offset-4 hover:text-ember" href="https://github.com/Drew-Chase/zestrel/blob/master/docs/latency.md">How it was measured</a>
+            <a class="link" href="/latency/">How it was measured</a>
           </p>
         </section>
 
-        <section id="download" class="scroll-mt-6 pt-24">
-          <h2 class="font-display text-3xl font-extrabold sm:text-5xl">Get Zestrel</h2>
-          <p class="mt-5 max-w-2xl text-xl text-pretty text-haze">
-            Version %VERSION%. Install it on both computers and sign in with the same account. It keeps itself up to date.
-          </p>
-          <div class="mt-10 grid gap-5 lg:grid-cols-2">
-            <div class="card min-w-0 p-7">
-              <h3 class="font-display text-2xl font-bold">Windows</h3>
-              <p class="mt-3 text-lg text-haze">
-                Windows warns about an unknown publisher, because Zestrel isn't signed yet. Choose "More info", then "Run
-                anyway".
-              </p>
-              <a href="%DOWNLOADS%-windows-x86_64-setup.exe" class="mt-6 inline-block rounded-full bg-ember px-7 py-3.5 text-lg font-semibold text-night outline-offset-4 transition-colors hover:bg-chalk">Download the installer</a>
-              <p class="mt-6 text-haze">
-                Also as
-                <a class="font-semibold text-chalk underline underline-offset-4 hover:text-ember" href="%DOWNLOADS%-windows-x86_64-setup.msi">.msi</a>
-                or
-                <a class="font-semibold text-chalk underline underline-offset-4 hover:text-ember" href="%DOWNLOADS%-windows-x86_64-portable.zip">portable .zip</a>
-              </p>
+        <section class="py-20">
+          <h2 class="font-display text-3xl font-extrabold sm:text-4xl">What we're building</h2>
+          <div class="mt-10 grid gap-4 md:grid-cols-2">
+            <div class="card p-5 sm:p-6">
+              <img src="/src/art/computer.webp" alt="" width="1350" height="840" loading="lazy" class="mx-auto w-full max-w-xs" />
+              <h3 class="mt-5 font-display text-lg font-bold">One app on every computer</h3>
+              <p class="mt-2 text-haze">Install it, sign in, and all your computers are listed. Each can connect to the others, with no ports to open.</p>
             </div>
-            <div class="card min-w-0 p-7">
-              <h3 class="font-display text-2xl font-bold">Linux</h3>
-              <p class="mt-3 text-lg text-haze">
-                Run this in a terminal, without sudo. To let others connect to the computer, it has to run Hyprland for now.
-              </p>
-              <pre tabindex="0" aria-label="Command to install Zestrel on Linux" class="mt-6 rounded-2xl border-2 border-chalk/12 bg-night p-4 text-sm whitespace-pre-wrap [overflow-wrap:anywhere] select-all"><code>curl -fsSL %REPOSITORY%/releases/latest/download/installer.sh | sh</code></pre>
-              <p class="mt-6 text-haze">
-                Also as
-                <a class="font-semibold text-chalk underline underline-offset-4 hover:text-ember" href="%DOWNLOADS%-linux-x86_64-portable.tar.gz">portable .tar.gz</a>
-              </p>
+            <div class="card p-5 sm:p-6">
+              <img src="/src/art/exchange.webp" alt="" width="1350" height="840" loading="lazy" class="mx-auto w-full max-w-xs" />
+              <h3 class="mt-5 font-display text-lg font-bold">Files in both directions</h3>
+              <p class="mt-2 text-haze">Copy files and folders to the other computer, or from it, even while you're using it.</p>
+            </div>
+            <div class="card p-5 sm:p-6">
+              <h3 class="font-display text-lg font-bold">Made for games too</h3>
+              <p class="mt-2 text-haze">Sound, controllers, raw mouse input and high refresh rates, encoded on your graphics card.</p>
+            </div>
+            <div class="card p-5 sm:p-6">
+              <h3 class="font-display text-lg font-bold">Straight from one to the other</h3>
+              <p class="mt-2 text-haze">Connections are direct when the network allows it, and always encrypted from end to end.</p>
             </div>
           </div>
-          <p class="mt-6 text-lg text-haze">
-            Both need a 64-bit PC (x86-64). There is no download for macOS yet.
-            <a class="font-semibold text-chalk underline underline-offset-4 hover:text-ember" href="%REPOSITORY%/releases">All versions and checksums</a>
-          </p>
-        </section>
-
-        <section class="py-24">
-          <h2 class="font-display text-3xl font-extrabold sm:text-5xl">What we're building</h2>
-          <div class="mt-10 grid gap-5 md:grid-cols-2">
-            <div class="card p-7">
-              <img src="/src/art/computer.webp" alt="" width="1350" height="840" loading="lazy" class="mx-auto w-full max-w-sm" />
-              <h3 class="mt-6 font-display text-xl font-bold">One app on every computer</h3>
-              <p class="mt-3 text-lg text-haze">Install it, sign in, and all your computers are listed. Each can connect to the others, with no ports to open.</p>
-            </div>
-            <div class="card p-7">
-              <img src="/src/art/exchange.webp" alt="" width="1350" height="840" loading="lazy" class="mx-auto w-full max-w-sm" />
-              <h3 class="mt-6 font-display text-xl font-bold">Files in both directions</h3>
-              <p class="mt-3 text-lg text-haze">Copy files and folders to the other computer, or from it, even while you're using it.</p>
-            </div>
-            <div class="card p-7">
-              <h3 class="font-display text-xl font-bold">Made for games too</h3>
-              <p class="mt-3 text-lg text-haze">Sound, controllers, raw mouse input and high refresh rates, encoded on your graphics card.</p>
-            </div>
-            <div class="card p-7">
-              <h3 class="font-display text-xl font-bold">Straight from one to the other</h3>
-              <p class="mt-3 text-lg text-haze">Connections are direct when the network allows it, and always encrypted from end to end.</p>
-            </div>
-          </div>
-          <p class="mt-10 max-w-3xl text-xl text-haze">You can connect to computers with Windows, and with Linux when they run Hyprland. KDE Plasma comes next, and macOS last.</p>
+          <p class="mt-10 max-w-3xl text-lg text-haze">You can connect to computers with Windows, and with Linux when they run Hyprland. KDE Plasma comes next, and macOS last.</p>
         </section>
       </main>
 
-      <footer class="flex items-center justify-between gap-6 border-t-2 border-chalk/12 py-8 text-haze">
-        <span>Zestrel, A Drew Chase App. In early development.</span>
-        <a href="https://github.com/Drew-Chase/zestrel" class="font-semibold text-chalk hover:text-ember">GitHub</a>
-      </footer>
+      <!--footer-->
     </div>
   </body>
 </html>
