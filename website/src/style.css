@@ -121,6 +121,50 @@ body::before {
     }
   }
 
+  .commands {
+    display: grid;
+    gap: 0.9rem;
+
+    &:is(dl) {
+      margin-top: 1.25rem;
+    }
+
+    & dt {
+      margin-bottom: 0.35rem;
+      font-size: 0.875rem;
+      font-weight: 600;
+    }
+  }
+
+  .command {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.3rem 0.3rem 0.3rem 0.9rem;
+    border: 1px solid rgb(255 255 255 / 0.12);
+    border-radius: 0.75rem;
+    background: var(--color-night);
+    color: var(--color-chalk);
+
+    & code {
+      flex: 1;
+      min-width: 0;
+      padding-block: 0.35rem;
+      font-size: 0.8125rem;
+      overflow-wrap: anywhere;
+      user-select: all;
+    }
+
+    & code span {
+      white-space: nowrap;
+    }
+
+    & .button {
+      padding: 0.35rem 0.8rem;
+      font-size: 0.8125rem;
+    }
+  }
+
   /* Two ways next to each other. On phones, each row becomes a block that names its columns. */
   .compare {
     width: 100%;

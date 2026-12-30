@@ -10,13 +10,14 @@ if (own) {
 // The browser went there before the order changed.
 if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
 
-const copy = document.getElementById("copy");
-copy.hidden = !navigator.clipboard;
-copy.addEventListener("click", async () => {
-  await navigator.clipboard.writeText(document.getElementById("command").textContent);
-  copy.textContent = "Copied";
-  setTimeout(() => copy.textContent = "Copy", 1600);
-});
+for (const copy of document.querySelectorAll("[data-copy]")) {
+  copy.hidden = !navigator.clipboard;
+  copy.addEventListener("click", async () => {
+    await navigator.clipboard.writeText(copy.previousElementSibling.textContent);
+    copy.textContent = "Copied";
+    setTimeout(() => copy.textContent = "Copy", 1600);
+  });
+}
 
 const about = document.getElementById("about");
 latest().then(release => {

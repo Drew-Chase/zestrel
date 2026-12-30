@@ -36,15 +36,37 @@
               <svg viewBox="0 0 24 24" class="size-6 fill-none stroke-current stroke-2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="16" rx="3" /><path d="m7 9 3 3-3 3M12.5 15H17" /></svg>
               Linux <span data-own hidden class="badge badge-newest">Your system</span>
             </h2>
-            <p class="mt-3 text-haze">Run this in a terminal, without sudo. It installs for your user and keeps itself up to date.</p>
-            <div class="mt-5 flex items-center gap-2 rounded-xl border border-chalk/12 bg-night p-1.5 pl-4">
-              <code id="command" tabindex="0" aria-label="Command to install Zestrel on Linux" class="min-w-0 flex-1 py-1.5 text-sm [overflow-wrap:anywhere] select-all">curl -fsSL https://zestrel.app/install.sh | sh</code>
-              <button id="copy" type="button" hidden class="button button-quiet text-sm" aria-live="polite">Copy</button>
-            </div>
+            <p class="mt-3 text-haze">Run these in a terminal, without sudo. Zestrel installs for your user and keeps itself up to date.</p>
+            <dl class="commands">
+              <div>
+                <dt>Install</dt>
+                <dd class="command"><code tabindex="0" aria-label="Command to install Zestrel">curl -fsSL https://zestrel.app/install.sh | sh</code><button type="button" hidden data-copy class="button button-quiet" aria-live="polite">Copy</button></dd>
+              </div>
+              <div>
+                <dt>Open, or use your launcher</dt>
+                <dd class="command"><code tabindex="0" aria-label="Command to open Zestrel">~/.local/bin/zestrel</code><button type="button" hidden data-copy class="button button-quiet" aria-live="polite">Copy</button></dd>
+              </div>
+            </dl>
             <ul class="files">
               <li><a class="link" href="%API%/releases/latest/linux-x86_64-portable.tar.gz" data-file="linux-x86_64-portable.tar.gz">Portable .tar.gz <span data-size></span></a> <a class="underline decoration-chalk/35 underline-offset-4 hover:text-ember" href="#portable">without installing</a></li>
+              <li class="commands">
+                <span class="command"><code tabindex="0" aria-label="Commands to unpack and open the portable version">tar -xzf zestrel-*-portable.tar.gz &amp;&amp; <span>./zestrel-v*/zestrel</span></code><button type="button" hidden data-copy class="button button-quiet" aria-live="polite">Copy</button></span>
+              </li>
               <li><a class="link" href="/install.sh">The script</a> to read it first</li>
             </ul>
+            <details class="mt-5">
+              <summary class="cursor-pointer font-semibold">Uninstall</summary>
+              <dl class="commands">
+                <div>
+                  <dt>Keep settings and sign-in</dt>
+                  <dd class="command"><code tabindex="0" aria-label="Command to uninstall Zestrel">curl -fsSL https://zestrel.app/install.sh | sh -s -- <span>--uninstall</span></code><button type="button" hidden data-copy class="button button-quiet" aria-live="polite">Copy</button></dd>
+                </div>
+                <div>
+                  <dt>Remove everything, with settings and sign-in</dt>
+                  <dd class="command"><code tabindex="0" aria-label="Command to remove Zestrel with its settings and sign-in">curl -fsSL https://zestrel.app/install.sh | sh -s -- <span>--uninstall</span> <span>--purge</span></code><button type="button" hidden data-copy class="button button-quiet" aria-live="polite">Copy</button></dd>
+                </div>
+              </dl>
+            </details>
             <p class="mt-5 text-sm text-haze">Any desktop can connect to other computers. To let others connect to this one, it has to run Hyprland for now.</p>
           </section>
 
