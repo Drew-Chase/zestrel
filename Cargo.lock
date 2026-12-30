@@ -7129,7 +7129,7 @@ checksum = "87951d615e539b79093477ecd12fd25e8870d41a7f842dfb76bbda747f971117"
 
 [[package]]
 name = "packager"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "anyhow",
  "data-encoding",
@@ -12570,7 +12570,7 @@ dependencies = [
 
 [[package]]
 name = "zestrel"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "anyhow",
  "directories",
@@ -12610,11 +12610,11 @@ dependencies = [
 
 [[package]]
 name = "zestrel_brand"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 
 [[package]]
 name = "zestrel_client"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "data-encoding",
  "futures-util",
@@ -12633,7 +12633,7 @@ dependencies = [
 
 [[package]]
 name = "zestrel_host"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "anyhow",
  "tokio",
@@ -12652,7 +12652,7 @@ dependencies = [
 
 [[package]]
 name = "zestrel_hosting"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "anyhow",
  "data-encoding",
@@ -12665,7 +12665,7 @@ dependencies = [
 
 [[package]]
 name = "zestrel_media"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "anyhow",
  "ash",
@@ -12685,7 +12685,7 @@ dependencies = [
 
 [[package]]
 name = "zestrel_net"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "anyhow",
  "bytes",
@@ -12703,7 +12703,7 @@ dependencies = [
 
 [[package]]
 name = "zestrel_protocol"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "serde",
  "uuid",
@@ -12711,7 +12711,7 @@ dependencies = [
 
 [[package]]
 name = "zestrel_relay"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "anyhow",
  "dotenvy",
@@ -12725,7 +12725,7 @@ dependencies = [
 
 [[package]]
 name = "zestrel_server"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "actix-web",
  "actix-ws",
@@ -12758,7 +12758,7 @@ dependencies = [
 
 [[package]]
 name = "zestrel_service"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "anyhow",
  "tracing",
@@ -12772,7 +12772,7 @@ dependencies = [
 
 [[package]]
 name = "zestrel_session"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "anyhow",
  "data-encoding",
@@ -12793,7 +12793,7 @@ dependencies = [
 
 [[package]]
 name = "zestrel_system"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "anyhow",
  "data-encoding",
@@ -12807,7 +12807,7 @@ dependencies = [
 
 [[package]]
 name = "zestrel_update"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "anyhow",
  "data-encoding",
