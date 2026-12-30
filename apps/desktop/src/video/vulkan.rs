@@ -10,7 +10,12 @@ use zestrel_net::Frame;
 pub type Picture = Arc<RenderImage>;
 
 pub fn draw(picture: &Picture) -> impl gpui_kit::IntoElement + use<> {
-    img(picture.clone()).size_full().object_fit(ObjectFit::Contain)
+    // In the normal flow, a picture gets the height that suits its width, even if that is more than there is.
+    img(picture.clone())
+        .absolute()
+        .inset_0()
+        .size_full()
+        .object_fit(ObjectFit::Contain)
 }
 
 pub struct Player {
