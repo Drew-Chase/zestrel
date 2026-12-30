@@ -4,6 +4,7 @@ const system = visitorSystem();
 const own = system && document.getElementById(system);
 if (own) {
   own.parentElement.prepend(own);
+  own.parentElement.dataset.system = system;
   own.classList.add("own");
   own.querySelector("[data-own]").hidden = false;
 }

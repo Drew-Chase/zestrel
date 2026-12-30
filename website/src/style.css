@@ -121,6 +121,42 @@ body::before {
     }
   }
 
+  /* The visitor's system comes first. Cards fill their rows, so that no holes are left between them. */
+  @media (width >= 64rem) {
+    #cards {
+      grid-template:
+        "windows linux" auto
+        "facts linux" 1fr
+        "portable portable" auto
+        "uninstall uninstall" auto
+        "macos macos" auto / 1fr 1fr;
+
+      &[data-system="linux"] {
+        grid-template-areas: "linux windows" "linux facts" "portable portable" "uninstall uninstall" "macos macos";
+      }
+
+      &[data-system="macos"] {
+        grid-template:
+          "macos macos" auto
+          "windows linux" auto
+          "facts linux" 1fr
+          "portable portable" auto
+          "uninstall uninstall" auto / 1fr 1fr;
+      }
+    }
+
+    #uninstall dl {
+      grid-template-columns: 1fr 1fr;
+    }
+
+    #windows { grid-area: windows; }
+    #linux { grid-area: linux; }
+    #macos { grid-area: macos; }
+    #facts { grid-area: facts; }
+    #uninstall { grid-area: uninstall; }
+    #portable { grid-area: portable; }
+  }
+
   .commands {
     display: grid;
     gap: 0.9rem;
