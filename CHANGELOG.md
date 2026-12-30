@@ -13,6 +13,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   settings. Friends never see these screens.
 - A Ctrl+Alt+Del button while you control a computer that allows it.
 
+### Fixed
+
+- The picture no longer stays fuzzy after short hiccups of the network, which Wi-Fi has all the time.
+- A still picture becomes sharp on slow connections and large monitors too, and full pictures survive more lost packets.
+- Keys are no longer repeated on Linux computers when the network stands still while they are pressed.
+- On Hyprland, full screen no longer switches HDR off and on, which made monitors go dark for seconds.
+
 ## [0.1.0] - 2026-12-30
 
 The first release. It is an early version: sound, controllers, copying files, and the login screen and admin prompts of

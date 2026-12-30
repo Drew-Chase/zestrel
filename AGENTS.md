@@ -78,6 +78,12 @@ Key facts:
   by place, and asks the desktop with `keyboard-shortcuts-inhibit` to leave its shortcuts alone. It repeats held keys
   itself, because Windows hosts need that. Ctrl+Alt+Shift+K frees the keyboard until the picture is clicked. Tried on
   Hyprland with a Windows host.
+- **Bad networks:** `crates/net/src/rate.rs` only slows down when the video itself fills the network and packets wait for
+  two rounds, and returns to what worked before. Measure with `slow_network.rs`, which also simulates Wi-Fi. While keys
+  are held the viewer sends `StillHeld` every 50 ms. Linux hosts let go of repeating keys after 200 ms of silence
+  (`crates/session/src/held.rs`), because programs there repeat keys themselves.
+- **HDR on Hyprland:** a full screen window that the driver labels as SDR makes Hyprland 0.57 turn HDR off for the monitor.
+  `apps/desktop/src/hyprland.rs` sets `no_auto_hdr` for our own windows.
 - **Two apps on one PC:** `ZESTREL_PROFILE=name` gives a development build its own sign-in and settings, and
   `ZESTREL_API` points it elsewhere. `ZESTREL_THROUGH_MEMORY` draws video the way Linux does.
 - **Video:** `crates/media` encodes, decodes and draws H.264 through Vulkan on NVIDIA, AMD and Intel cards, on Windows
