@@ -5,9 +5,24 @@ Low-latency remote desktop for Windows, macOS and Linux, made for gaming and rem
 Every computer runs the same app, which can both host and connect. Sign in, and every computer on your account is there.
 Connections go straight from one computer to the other and are encrypted end to end, with no ports to open.
 
-> **Zestrel is in early development and has no installer yet.** Accounts, friends, and connecting to a Windows computer
-> work when you build it yourself. Linux computers running Hyprland can be connected to, but that is new and little used.
+> **Zestrel is in early development.** Accounts, friends, and connecting to a Windows computer work.
+> Linux computers running Hyprland can be connected to, but that is new and little used.
 > Copying files, sound and controllers don't work yet.
+
+## Installing
+
+Everything is on the [releases page](https://github.com/Drew-Chase/zestrel/releases), once there is a first release.
+
+**Windows:** run the file ending in `setup.exe`. Windows warns about an unknown publisher, because Zestrel isn't signed yet.
+
+**Linux:**
+
+```sh
+curl -fsSL https://github.com/Drew-Chase/zestrel/releases/latest/download/installer.sh | sh
+```
+
+Both start Zestrel in the background when you sign in and keep it up to date. The portable versions need no installation.
+[docs/releasing.md](docs/releasing.md) says what goes where, and how releases are made.
 
 ## Planned
 
@@ -23,7 +38,7 @@ Connections go straight from one computer to the other and are encrypted end to 
 | The login screen and admin prompts of Windows | Planned |
 | Gaming: sound, controllers, raw mouse input, high refresh rates | Planned |
 | Copying files in both directions | Planned |
-| Installers and automatic updates | Planned |
+| Installers, portable versions and automatic updates | Built, being tested |
 | macOS hosting | Planned |
 
 Connecting *from* Linux works on Hyprland. The other computer gets every key, also shortcuts such as Super+2. Press
@@ -57,6 +72,7 @@ That is one PC talking to itself with an NVIDIA GPU, so a real network and the m
 | Part | Folder | What it does |
 |---|---|---|
 | Desktop app | `apps/desktop` | The app on every computer, drawn with [GPUI](https://www.gpui.rs) |
+| Service | `apps/service` | Starts the app on Windows, and installs updates |
 | Server | `apps/server` | A JSON API for accounts, computers and friends, with [Actix](https://actix.rs) and MySQL |
 | Relay | `apps/relay` | Passes encrypted traffic along when two computers can't connect directly |
 | Website | `website` | [zestrel.app](https://zestrel.app) |
@@ -67,6 +83,8 @@ That is one PC talking to itself with an NVIDIA GPU, so a real network and the m
 | Protocol | `crates/protocol` | Messages the two share |
 | Brand | `crates/brand` | Product name and app ID |
 | Hosting | `crates/hosting` | Restarts the server and the relay after an upload |
+| Update | `crates/update` | Finds, checks and installs new versions |
+| Packager | `tools/packager` | Builds the installers and signs releases |
 
 The server only introduces computers to each other. [iroh](https://www.iroh.computer) connects them directly, falling
 back to a self-hosted relay when a network blocks that.
@@ -84,6 +102,7 @@ just dev-website  # the website at http://localhost:3000/, needs Node.js and pnp
 just dev          # the desktop app
 just ci           # every check
 just latency      # the latency test: Windows, an NVIDIA GPU, and FFmpeg's development files in FFMPEG_DIR
+just package      # the installers and the portable version for this system
 ```
 
 `just` lists every command. The development database lives in memory, so `just db-down` empties it.

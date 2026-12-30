@@ -17,6 +17,7 @@ an account and introduces them to each other. See [README.md](README.md).
 | Component | Path | Role | Runs on |
 |---|---|---|---|
 | `zestrel` | `apps/desktop` | The desktop app | Windows, macOS, Linux |
+| `zestrel_service` | `apps/service` | Starts the app for whoever signs in, and installs updates | Windows |
 | `zestrel_server` | `apps/server` | JSON API, no web pages | The owner's server |
 | `zestrel_relay` | `apps/relay` | Relay for connections that can't be direct, built on iroh-relay | The owner's server |
 | `zestrel_hosting` | `crates/hosting` | Restarts the server and the relay after an upload | The owner's server |
@@ -27,6 +28,8 @@ an account and introduces them to each other. See [README.md](README.md).
 | `zestrel_session` | `crates/session` | A session from both sides: `Host` and `Visit` | Everywhere, hosting on Windows and Linux |
 | `zestrel_protocol` | `crates/protocol` | Messages shared by the API and the apps | Everywhere |
 | `zestrel_brand` | `crates/brand` | Product name and app ID | Everywhere |
+| `zestrel_update` | `crates/update` | Finds, checks and installs new versions | Windows, Linux |
+| `packager` | `tools/packager` | Builds the installers and signs releases | Windows, Linux |
 | `latency` | `spikes/latency` | Throwaway latency test, its own workspace | Windows |
 
 Folder names leave out the `zestrel_` prefix. Select a package by its package
@@ -51,10 +54,16 @@ Key facts:
   and answers the route. The host lets in only announced keys, once, within 60 s (`crates/session/src/guests.rs`), and one
   visitor at a time. `dismiss` ends a session when access is taken away. If the API is down, sessions go on.
 - **Being reachable:** the app starts with `--background` when the user signs in (release builds only) and runs once
-  (`apps/desktop/src/background`: `Run` key, event and tray on Windows; autostart file, D-Bus name and
-  StatusNotifierItem on Linux). Wayland can't hide windows, so on every system the main window really closes while
+  (`apps/desktop/src/background`: event and tray on Windows; D-Bus name and StatusNotifierItem on Linux). Installed
+  copies are started by the Windows service or a systemd user service, portable ones by the `Run` key or an autostart
+  file. Wayland can't hide windows, so on every system the main window really closes while
   `Shell` lives on, and `shell::show_main_window` opens a new one. Text fields belong to a window, so `fill_window`
   makes them again. `indicator.rs` must always show who is connected: if it can't open, the session ends.
+- **Installing and updating:** see [docs/releasing.md](docs/releasing.md). `Installation::detect` in `crates/update` tells
+  how a copy was installed. Everything rests on the signature over `SHA256SUMS.txt`: `crates/update/key.pub` is in every
+  program, the private key is a GitHub secret. File names carry the version, so never change how they are built: older
+  copies look for them. The app asks the service with control code 200, which takes no other input, because every user
+  may send it. The service runs as SYSTEM, so it only trusts files in folders that only admins can write to.
 - **Linux hosts:** Wayland only, tried on Hyprland. `crates/media/src/linux` captures with `ext-image-copy-capture` into
   images the encoder shares. Hyprland reports the whole screen as changed every time, so `vulkan/differences.rs` compares
   the last two pictures on the card. `crates/session/src/computer/linux.rs` uses `wlr-virtual-pointer` and
@@ -74,9 +83,12 @@ Key facts:
 - **Status:** accounts, the live list, friends, and sessions with Windows hosts work. A Linux host behind a firewall was
   reached from a second computer once the relay was there, and sent video. On Hyprland, mouse, keyboard, choosing a
   monitor, tray and background were tried on the computer itself, not yet from another one. Untested: rotated monitors,
-  autostart on Linux, and viewing from macOS. Next: KDE Plasma through the desktop portal, then X11. Decided but not built: a Windows service for the login screen and admin
-  prompts, sound, controllers, and file copying in both directions.
+  autostart on Linux, and viewing from macOS. Next: KDE Plasma through the desktop portal, then X11.
+  Decided but not built: the login screen and admin prompts of Windows through the service, sound, controllers, and
+  file copying in both directions.
   The look is settled, see [docs/design.md](docs/design.md): follow it in the app and on the website.
+  Installers and updates are built. Until the release workflow ran once, the .msi, installing setup.exe and the service's
+  update are untested.
   Undecided: code signing, the license, pricing.
   Confirm before assuming.
 
@@ -169,6 +181,7 @@ When reasoning about a change or answering a question about impact, work through
 - Keep the compose file's project `name`. Without it, starting the database replaces the
   containers of other projects that also use a `.docker` folder.
 - A push to `master` publishes the website, API and relay over FTP. See [docs/deployment.md](docs/deployment.md).
+- A tag `v*.*.*` builds and publishes a release. `just publish <version>` makes one, and only when the user asks.
 - `apps/server` is formatted with tabs, everything else with spaces.
 - Never commit secrets, private keys, or credentials
 - Never use Python for any tooling or scripts
