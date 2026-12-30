@@ -56,8 +56,11 @@ again if it crashes. The installers aren't signed yet, so Windows warns about an
 the command `zestrel` into `~/.local/bin`, a `.desktop` file, an icon, and a systemd service of the user. The service
 starts with the desktop. `installer.sh --uninstall` removes it all and keeps the settings.
 
-**Portable** versions install nothing. They only start when you sign in if you turn that on in the
-settings. That choice is their own, an installed copy keeps its own.
+**Portable** versions install nothing and keep everything in the folder `data` beside the program: the settings, the
+sign-in and the computer's key. Whoever gets a copy of that folder is signed in too, because the system's keychain
+doesn't protect it. In a folder they can't write to, they forget the sign-in when they end. They only start when you
+sign in if you turn that on, which writes the one thing outside the folder: the `Run` key or an autostart file.
+Next to an installed copy, they count as a computer of their own, but only one of the two runs at a time.
 
 ## Updates
 

@@ -8,7 +8,7 @@ mod release;
 #[cfg(windows)]
 pub mod service;
 
-pub use installation::{Installation, Next, forget_old_program, is_portable};
+pub use installation::{Installation, Next, forget_old_program, portable_folder};
 pub use release::{Download, LIST, Release, SIGNATURE, Source};
 pub use semver::Version;
 

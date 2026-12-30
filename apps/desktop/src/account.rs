@@ -16,7 +16,7 @@ use crate::shell::{Page, Shell, show_main_window};
 use crate::sign_in::{SignIn, SignedIn};
 
 pub enum Account {
-    /// Reading the keychain.
+    /// Reading the key and the sign-in.
     Opening,
     SignedOut {
         /// Why, if it wasn't the user's idea.
@@ -67,7 +67,7 @@ pub struct Renaming {
 }
 
 impl Shell {
-    /// Reads the keychain, which may take a while, and continues where the user left off.
+    /// Reads the key and the sign-in, which may take a while, and continues where the user left off.
     pub(crate) fn open_account(cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let (identity, session) = cx.background_spawn(async { Identity::open() }).await;
@@ -119,7 +119,7 @@ impl Shell {
             }
         });
         #[cfg(not(target_os = "macos"))]
-        crate::background::start_with_system(self.settings.starts());
+        crate::background::start_with_system(self.settings.starts_with_system);
         self.account = Account::SignedIn(Box::new(Online {
             session,
             overview: None,

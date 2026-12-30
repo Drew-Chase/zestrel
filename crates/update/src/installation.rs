@@ -1,6 +1,7 @@
 //! How this copy of the app came to this computer, which decides how it is replaced.
 
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use anyhow::{Context, Result};
 use semver::Version;
@@ -76,9 +77,17 @@ impl Installation {
     }
 }
 
-/// Whether somebody just put this copy somewhere, even where it can't be replaced.
-pub fn is_portable() -> bool {
-    std::env::current_exe().is_ok_and(|program| Installation::installed(&program).is_none())
+/// The folder of a copy that somebody just put somewhere, even where it can't be replaced. `None` for installed ones.
+/// Ask early: during an update, the running program loses its place.
+pub fn portable_folder() -> Option<&'static Path> {
+    static FOLDER: LazyLock<Option<PathBuf>> = LazyLock::new(|| {
+        let program = std::env::current_exe().ok()?;
+        match Installation::installed(&program) {
+            Some(_) => None,
+            None => program.parent().map(Path::to_owned),
+        }
+    });
+    FOLDER.as_deref()
 }
 
 /// Cleans up after an update that replaced the running program.

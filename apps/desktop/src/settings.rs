@@ -1,7 +1,5 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-#[cfg(not(target_os = "macos"))]
-use std::sync::LazyLock;
 
 use anyhow::{Context, Result};
 use directories::ProjectDirs;
@@ -19,8 +17,6 @@ pub struct Settings {
     pub may_be_controlled: bool,
     /// Starts without a window when the user signs in to this computer.
     pub starts_with_system: bool,
-    /// The same for portable copies. They share this file with an installed one, but not this choice.
-    pub portable_starts_with_system: bool,
 }
 
 impl Default for Settings {
@@ -28,8 +24,8 @@ impl Default for Settings {
         Self {
             system_window_frame: false,
             may_be_controlled: true,
-            starts_with_system: true,
-            portable_starts_with_system: false,
+            // Who only tries a portable copy doesn't expect it to come back.
+            starts_with_system: portable_folder().is_none(),
         }
     }
 }
@@ -44,21 +40,6 @@ impl Settings {
 
     pub fn save(&self) -> Result<()> {
         self.write(&path().context("this user has no folder for settings")?)
-    }
-
-    /// Whether this copy starts with the system.
-    pub fn starts(&self) -> bool {
-        match is_portable() {
-            true => self.portable_starts_with_system,
-            false => self.starts_with_system,
-        }
-    }
-
-    pub fn switch_starts(&mut self) {
-        match is_portable() {
-            true => self.portable_starts_with_system ^= true,
-            false => self.starts_with_system ^= true,
-        }
     }
 
     fn read(path: &Path) -> Self {
@@ -81,19 +62,19 @@ impl Settings {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
-fn is_portable() -> bool {
-    static ANSWER: LazyLock<bool> = LazyLock::new(zestrel_update::is_portable);
-    *ANSWER
-}
-
-/// There are no downloads for Macs yet.
-#[cfg(target_os = "macos")]
-fn is_portable() -> bool {
-    false
+/// Portable copies keep everything beside the program, so that nothing is left when their folder is deleted.
+/// Development builds don't, and there are no downloads for Macs yet.
+pub fn portable_folder() -> Option<PathBuf> {
+    #[cfg(not(any(target_os = "macos", debug_assertions)))]
+    return Some(zestrel_update::portable_folder()?.join("data"));
+    #[cfg(any(target_os = "macos", debug_assertions))]
+    None
 }
 
 fn folder() -> Option<PathBuf> {
+    if let Some(folder) = portable_folder() {
+        return Some(folder);
+    }
     Some(
         ProjectDirs::from("", "", &identity::program_name())?
             .config_dir()
@@ -132,22 +113,10 @@ mod tests {
             system_window_frame: true,
             may_be_controlled: false,
             starts_with_system: false,
-            portable_starts_with_system: true,
         };
         settings.write(&path).unwrap();
         settings.write(&path).unwrap();
         assert_eq!(Settings::read(&path), settings);
-    }
-
-    #[test]
-    fn portable_copies_have_to_be_asked() {
-        // Version 0.1.0 wrote this without anybody's wish.
-        let mut settings: Settings = serde_json::from_str(r#"{"starts_with_system": true}"#).unwrap();
-        assert!(settings.starts_with_system);
-        // Tests run from a folder that no installer knows.
-        assert_eq!(settings.starts(), cfg!(target_os = "macos"));
-        settings.switch_starts();
-        assert_eq!(settings.starts(), cfg!(not(target_os = "macos")));
     }
 
     #[test]

@@ -12,6 +12,7 @@ use zestrel_protocol::{CodeNeeded, CodeSource, LoginCode, MIN_PASSWORD_LENGTH, S
 use crate::controls::{card, field, heading, labeled, main_button, note, problem, text_button};
 use crate::identity::Identity;
 use crate::online::request;
+use crate::settings::portable_folder;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Form {
@@ -317,9 +318,10 @@ impl Render for SignIn {
             )
             .child(ways)
             .when(!self.identity.is_kept, |card| {
-                card.child(note(
-                    "This system's keychain isn't available, so you'll sign in again after closing the app.",
-                ))
+                card.child(note(match portable_folder() {
+                    Some(_) => "The app can't write to its own folder, so you'll sign in again after closing it.",
+                    None => "This system's keychain isn't available, so you'll sign in again after closing the app.",
+                }))
             })
     }
 }

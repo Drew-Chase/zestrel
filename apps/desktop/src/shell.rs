@@ -53,7 +53,7 @@ pub struct Shell {
     pub(crate) page: Page,
     pub(crate) settings: Settings,
     pub(crate) account: Account,
-    /// Known once the keychain has answered.
+    /// Known once it was read, which may wait for the keychain.
     pub(crate) identity: Option<Identity>,
     /// Windows that show other computers.
     pub(crate) sessions: HashMap<Uuid, AnyWindowHandle>,

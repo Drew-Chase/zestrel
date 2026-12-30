@@ -251,7 +251,7 @@ pub fn start_with_system(is_wanted: bool) {
         return;
     };
     // It starts the installed copy, which is no business of portable ones.
-    let has_service = has_service() && !zestrel_update::is_portable();
+    let has_service = has_service() && zestrel_update::portable_folder().is_none();
     if has_service {
         let wish = if is_wanted { "enable" } else { "disable" };
         std::thread::spawn(move || {

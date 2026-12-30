@@ -18,6 +18,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Everything is more compact, and what is selected is easier to read.
 - The Linux installer downloads from zestrel.app.
 - Portable versions no longer start when you sign in to the computer, unless you turn that on in the settings.
+- Portable versions keep the settings and the sign-in in their own folder. Sign in once more after updating one. Don't
+  give the folder to others: whoever has it is signed in as you.
 
 ### Fixed
 
