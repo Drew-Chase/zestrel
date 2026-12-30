@@ -22,9 +22,9 @@ an account and introduces them to each other. See [README.md](README.md).
 | `zestrel_hosting` | `crates/hosting` | Restarts the server and the relay after an upload | The owner's server |
 | website | `website` | Static page for zestrel.app, Vite and Tailwind | The owner's web host |
 | `zestrel_client` | `crates/client` | How the app talks to the API, also used by the API's tests | Everywhere |
-| `zestrel_media` | `crates/media` | Captures, encodes, decodes and shows the screen | Capture: Windows. Encode and show: Windows, Linux. Decode: everywhere |
+| `zestrel_media` | `crates/media` | Captures, encodes, decodes and shows the screen | Capture, encode and show: Windows, Linux. Decode: everywhere |
 | `zestrel_net` | `crates/net` | Connections between computers (iroh), video packets, bitrate | Everywhere |
-| `zestrel_session` | `crates/session` | A session from both sides: `Host` and `Visit` | Everywhere, hosting on Windows |
+| `zestrel_session` | `crates/session` | A session from both sides: `Host` and `Visit` | Everywhere, hosting on Windows and Linux |
 | `zestrel_protocol` | `crates/protocol` | Messages shared by the API and the apps | Everywhere |
 | `zestrel_brand` | `crates/brand` | Product name and app ID | Everywhere |
 | `latency` | `spikes/latency` | Throwaway latency test, its own workspace | Windows |
@@ -50,18 +50,28 @@ Key facts:
 - **Sessions:** `POST /devices/{id}/sessions` checks access, announces the visitor's key to the host over its WebSocket,
   and answers the route. The host lets in only announced keys, once, within 60 s (`crates/session/src/guests.rs`), and one
   visitor at a time. `dismiss` ends a session when access is taken away. If the API is down, sessions go on.
-- **Being reachable:** on Windows the app starts with `--background` from the user's `Run` key (release builds only), runs
-  once, and hides instead of closing (`apps/desktop/src/background.rs`). `indicator.rs` must always show who is
-  connected: if it can't open, the session ends.
+- **Being reachable:** the app starts with `--background` when the user signs in (release builds only) and runs once
+  (`apps/desktop/src/background`: `Run` key, event and tray on Windows; autostart file, D-Bus name and
+  StatusNotifierItem on Linux). Wayland can't hide windows, so on every system the main window really closes while
+  `Shell` lives on, and `shell::show_main_window` opens a new one. Text fields belong to a window, so `fill_window`
+  makes them again. `indicator.rs` must always show who is connected: if it can't open, the session ends.
+- **Linux hosts:** Wayland only, tried on Hyprland. `crates/media/src/linux` captures with `ext-image-copy-capture` into
+  images the encoder shares. Hyprland reports the whole screen as changed every time, so `vulkan/differences.rs` compares
+  the last two pictures on the card. `crates/session/src/computer/linux.rs` uses `wlr-virtual-pointer` and
+  `virtual-keyboard`, and `check()` there decides whether a computer can host. The visitor always sees an arrow.
 - **Two apps on one PC:** `ZESTREL_PROFILE=name` gives a development build its own sign-in and settings, and
   `ZESTREL_API` points it elsewhere. `ZESTREL_THROUGH_MEMORY` draws video the way Linux does.
 - **Video:** `crates/media` encodes, decodes and draws H.264 through Vulkan on NVIDIA, AMD and Intel cards, on Windows
-  and Linux. Macs will use Apple's encoder. Only changed areas are converted. Only NVIDIA on Windows is tested. HDR monitors must be captured with 16 bits per color, the ordinary way
-  brightens everything. On Windows, video goes into a child window that has to be layered, because GPUI's own window has
-  no surface to draw on. Linux copies pictures through memory, Macs hand them to GPUI. NVIDIA's decoder reads its settings at submit, so they have to live until then.
-- **Status:** accounts, the live list, friends, and sessions with Windows hosts work. Two real computers, the relay
-  during a session, several monitors, and viewing from macOS and Linux are untested. Decided but not built: a Windows
-  service for the login screen and admin prompts, sound, controllers, and file copying in both directions.
+  and Linux. Macs will use Apple's encoder. Only changed areas are converted. Only NVIDIA is tested, on Windows and
+  Linux. HDR monitors must be captured with 16 bits per color, the ordinary way brightens everything. On Windows,
+  video goes into a child window that has to be layered, because GPUI's own window has no surface to draw on. Linux
+  copies pictures through memory, Macs hand them to GPUI. NVIDIA's decoder reads its settings at submit, so they have
+  to live until then.
+- **Status:** accounts, the live list, friends, and sessions with Windows hosts work. A Linux host behind a firewall was
+  reached from a second computer once the relay was there, and sent video. Untested: mouse and keyboard on Linux
+  hosts, several monitors, rotated monitors, autostart and tray on Linux, and viewing from macOS and Linux. Next: KDE
+  Plasma through the desktop portal, then X11. Decided but not built: a Windows service for the login screen and admin
+  prompts, sound, controllers, and file copying in both directions.
   The look is settled, see [docs/design.md](docs/design.md): follow it in the app and on the website.
   Undecided: code signing, the license, pricing.
   Confirm before assuming.

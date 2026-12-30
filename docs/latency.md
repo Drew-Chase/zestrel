@@ -71,7 +71,19 @@ window it opens and the encoder share one card, which two computers wouldn't:
 - Converting only changed areas gives exactly the same video as converting everything. It saved up to 0.4 ms, and nothing
   measurable at times.
 - "Ultra low latency" is 1.4 ms slower than "low latency" on this card.
-- AMD, Intel and Linux are untested. So are cards that decode into separate pictures.
+- AMD and Intel are untested. So are cards that decode into separate pictures.
+
+## Linux
+
+`just speed --host` on a desktop with an RTX 5080 and Hyprland, timing only the encoder. Finding out what changed happens
+before that. It isn't in these numbers, and hasn't been measured:
+
+| Screen | p50 | p95 |
+|---|---|---|
+| 1920x1080 | 0.95 ms | 1.00 ms |
+| 5120x1440, sent as 4096x1152 | 2.39 ms | 2.54 ms |
+
+Nothing is encoded while the screen stands still.
 
 # A whole session, December 2026
 
@@ -86,4 +98,4 @@ showing both windows, which the numbers above don't:
 
 A key pressed in the session window arrived on the other side after about 1 ms.
 
-Not measured: two real computers, a real network, the relay, a release build.
+Not measured: a session between two real computers, the relay, a release build.

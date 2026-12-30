@@ -6,7 +6,8 @@ Every computer runs the same app, which can both host and connect. Sign in, and 
 Connections go straight from one computer to the other and are encrypted end to end, with no ports to open.
 
 > **Zestrel is in early development and has no installer yet.** Accounts, friends, and connecting to a Windows computer
-> work when you build it yourself. Copying files, sound and controllers don't yet.
+> work when you build it yourself. Linux computers running Hyprland can be connected to, but that is barely tested.
+> Copying files, sound and controllers don't work yet.
 
 ## Planned
 
@@ -17,20 +18,31 @@ Connections go straight from one computer to the other and are encrypted end to 
 | Friends: choose which of your computers each may use | Done |
 | Sign-in codes by email or authenticator app, for places you haven't used in 90 days | Done |
 | Connecting to Windows computers: live screen, mouse, keyboard, several monitors | Done |
-| The login screen and admin prompts of Windows | Next |
+| Connecting to Linux computers with Hyprland | Built, being tested |
+| Connecting to Linux computers with KDE Plasma, then other desktops | Next |
+| The login screen and admin prompts of Windows | Planned |
 | Gaming: sound, controllers, raw mouse input, high refresh rates | Planned |
 | Copying files in both directions | Planned |
-| Linux hosting | Planned |
 | Installers and automatic updates | Planned |
 | macOS hosting | Planned |
 
 Connecting *from* macOS and Linux is built in, but not tried on real computers yet.
 
+## Linux
+
+A Linux computer can be connected to when its desktop runs on Wayland and offers `ext-image-copy-capture`,
+`wlr-virtual-pointer` and `virtual-keyboard`. Hyprland does. On other desktops, the app only connects to others, and the
+settings say so.
+
+- The graphics card has to encode H.264 through Vulkan.
+- If a firewall blocks incoming connections, Zestrel uses the relay. Nothing has to be opened.
+- The icon beside the clock needs a panel that shows such icons. Without one, start Zestrel again to open its window.
+
 ## Letting others in
 
-A Windows computer that's signed in can be reached by the other computers of the account, and by friends it's shared
-with. Zestrel then starts with Windows and stays beside the clock when its window closes. While someone is connected, a
-small window says who, and ends it with one click. Both can be turned off in the settings.
+A computer that's signed in can be reached by the other computers of the account, and by friends it's shared with.
+Zestrel then starts when you sign in to the computer, and stays beside the clock when its window closes. While someone is
+connected, a small window says who, and ends it with one click. Both can be turned off in the settings.
 
 ## Latency
 
