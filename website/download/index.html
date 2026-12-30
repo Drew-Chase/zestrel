@@ -26,7 +26,7 @@
             <a href="%API%/releases/latest/windows-x86_64-setup.exe" data-file="windows-x86_64-setup.exe" class="button button-main mt-5">Download the installer <span data-size class="font-normal"></span></a>
             <ul class="files">
               <li><a class="link" href="%API%/releases/latest/windows-x86_64-setup.msi" data-file="windows-x86_64-setup.msi">MSI package <span data-size></span></a> for managed computers</li>
-              <li><a class="link" href="%API%/releases/latest/windows-x86_64-portable.zip" data-file="windows-x86_64-portable.zip">Portable .zip <span data-size></span></a> without installing</li>
+              <li><a class="link" href="%API%/releases/latest/windows-x86_64-portable.zip" data-file="windows-x86_64-portable.zip">Portable .zip <span data-size></span></a> <a class="underline decoration-chalk/35 underline-offset-4 hover:text-ember" href="#portable">without installing</a></li>
             </ul>
             <p class="mt-5 text-sm text-haze">Windows warns about an unknown publisher, because Zestrel isn't signed yet. Choose "More info", then "Run anyway".</p>
           </section>
@@ -42,7 +42,7 @@
               <button id="copy" type="button" hidden class="button button-quiet text-sm" aria-live="polite">Copy</button>
             </div>
             <ul class="files">
-              <li><a class="link" href="%API%/releases/latest/linux-x86_64-portable.tar.gz" data-file="linux-x86_64-portable.tar.gz">Portable .tar.gz <span data-size></span></a> without installing</li>
+              <li><a class="link" href="%API%/releases/latest/linux-x86_64-portable.tar.gz" data-file="linux-x86_64-portable.tar.gz">Portable .tar.gz <span data-size></span></a> <a class="underline decoration-chalk/35 underline-offset-4 hover:text-ember" href="#portable">without installing</a></li>
               <li><a class="link" href="/install.sh">The script</a> to read it first</li>
             </ul>
             <p class="mt-5 text-sm text-haze">Any desktop can connect to other computers. To let others connect to this one, it has to run Hyprland for now.</p>
@@ -54,6 +54,21 @@
               macOS <span data-own hidden class="badge badge-newest">Your system</span>
             </h2>
             <p class="mt-3 text-haze">There is no download yet. It comes after Windows and Linux.</p>
+          </section>
+
+          <section id="portable" class="card min-w-0 scroll-mt-6 p-5 sm:p-7 lg:col-span-2">
+            <h2 class="font-display text-xl font-bold">Installed or portable?</h2>
+            <table class="compare mt-4">
+              <thead>
+                <tr><th></th><th scope="col">Installed</th><th scope="col">Portable</th></tr>
+              </thead>
+              <tbody>
+                <tr><th scope="row">Can be reached</th><td>Whenever you're signed in to the computer. A service keeps Zestrel running.</td><td>Only while Zestrel is running. There is no service, but closing the window doesn't stop it.</td></tr>
+                <tr><th scope="row">Starts by itself</th><td>Yes, unless you turn that off.</td><td>No, unless you turn that on in the settings.</td></tr>
+                <tr><th scope="row">Where files go</th><td>Its own folder. Settings and sign-in go to your user profile.</td><td>The program stays where you put it. Settings and sign-in still go to your user profile.</td></tr>
+                <tr><th scope="row">Removing it</th><td>Uninstall it.</td><td>Sign out, quit Zestrel, then delete its folder.</td></tr>
+              </tbody>
+            </table>
           </section>
 
           <section class="card min-w-0 p-5 sm:p-7">

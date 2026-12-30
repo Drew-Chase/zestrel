@@ -121,6 +121,60 @@ body::before {
     }
   }
 
+  /* Two ways next to each other. On phones, each row becomes a block that names its columns. */
+  .compare {
+    width: 100%;
+    table-layout: fixed;
+    color: var(--color-haze);
+    text-align: left;
+
+    & :is(th, td) {
+      padding: 0.6rem 1.5rem 0.6rem 0;
+      vertical-align: top;
+    }
+
+    & th {
+      color: var(--color-chalk);
+      font-weight: 600;
+    }
+
+    & th:first-child {
+      width: 10rem;
+    }
+
+    & tbody tr > * {
+      border-top: 1px solid rgb(255 255 255 / 0.12);
+    }
+
+    @media (width < 40rem) {
+      & thead {
+        display: none;
+      }
+
+      & :is(tbody, tr, th, td) {
+        display: block;
+      }
+
+      & tbody th:first-child {
+        width: auto;
+      }
+
+      & tbody td {
+        border: 0;
+        padding: 0 0 0.6rem;
+
+        &::before {
+          color: var(--color-chalk);
+          content: "Installed: ";
+        }
+
+        &:last-child::before {
+          content: "Portable: ";
+        }
+      }
+    }
+  }
+
   .own {
     border-color: rgb(255 255 255 / 0.35);
   }
