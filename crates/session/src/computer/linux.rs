@@ -1,0 +1,365 @@
+//! The mouse and the keyboard of a Wayland desktop. Works on Hyprland and other desktops that let programs make their
+//! own, with the protocols `wlr-virtual-pointer` and `virtual-keyboard`.
+
+use std::collections::HashMap;
+use std::fs::File;
+use std::os::fd::{AsFd, OwnedFd};
+use std::os::unix::fs::FileExt;
+use std::sync::{Mutex, PoisonError};
+use std::time::Instant;
+
+use anyhow::{Context, Result, ensure};
+use wayland_client::globals::{GlobalListContents, registry_queue_init};
+use wayland_client::protocol::wl_keyboard::{self, KeymapFormat as Format, WlKeyboard};
+use wayland_client::protocol::wl_output::{self, WlOutput};
+use wayland_client::protocol::wl_pointer::{Axis, AxisSource, ButtonState};
+use wayland_client::protocol::wl_registry::{self, WlRegistry};
+use wayland_client::protocol::wl_seat::WlSeat;
+use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop};
+use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1;
+use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1;
+use wayland_protocols_wlr::virtual_pointer::v1::client::zwlr_virtual_pointer_manager_v1::ZwlrVirtualPointerManagerV1;
+use wayland_protocols_wlr::virtual_pointer::v1::client::zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1;
+use xkbcommon::xkb;
+use zestrel_media::Display;
+use zestrel_net::{Cursor, MouseButton};
+
+use crate::keys;
+
+/// Keeps the monitors on while this exists, if the desktop knows how to.
+pub struct Awake(#[expect(dead_code, reason = "the wish ends with the connection")] Option<zbus::blocking::Connection>);
+
+impl Awake {
+    pub fn new() -> Self {
+        let ask = || {
+            let bus = zbus::blocking::Connection::session()?;
+            let (service, path) = ("org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver");
+            let reason = ("Zestrel", "Somebody uses this computer from another one");
+            bus.call_method(Some(service), path, Some(service), "Inhibit", &reason)?;
+            zbus::Result::Ok(bus)
+        };
+        Self(
+            ask()
+                .inspect_err(|error| tracing::debug!("the monitors may go to sleep: {error}"))
+                .ok(),
+        )
+    }
+}
+
+/// Whether this desktop offers everything that is needed.
+pub fn check() -> Result<()> {
+    zestrel_media::displays()?.first().context("no monitor is connected")?;
+    let connection = Connection::connect_to_env()?;
+    let (globals, _) = registry_queue_init::<Answers>(&connection)?;
+    let list = globals.contents().clone_list();
+    let needed = [
+        zestrel_media::CAPTURE_PROTOCOL,
+        ZwlrVirtualPointerManagerV1::interface().name,
+        ZwpVirtualKeyboardManagerV1::interface().name,
+    ];
+    for name in needed {
+        ensure!(
+            list.iter().any(|global| global.interface == name),
+            "this desktop has no {name}"
+        );
+    }
+    Ok(())
+}
+
+pub fn is_blocked() -> bool {
+    false
+}
+
+/// Wayland doesn't tell which pointer other programs show.
+pub fn cursor() -> Cursor {
+    Cursor::Arrow
+}
+
+/// Uses the mouse and the keyboard.
+#[derive(Default)]
+pub struct Hands(Mutex<Option<Devices>>);
+
+impl Hands {
+    /// From now on the pointer moves on this monitor.
+    pub fn start(&self, display: &Display) -> Result<()> {
+        let devices = Devices::new(&display.name)?;
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(devices);
+        Ok(())
+    }
+
+    pub fn stop(&self) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    fn with(&self, act: impl FnOnce(&mut Devices)) {
+        let mut devices = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(found) = devices.as_mut() {
+            act(found);
+            if let Err(error) = found.send() {
+                tracing::warn!("the desktop takes no more input: {error:#}");
+                *devices = None;
+            }
+        }
+    }
+
+    pub fn point(&self, x: u16, y: u16) {
+        self.with(|devices| {
+            let (pointer, all) = (&devices.pointer, u32::from(u16::MAX) + 1);
+            pointer.motion_absolute(devices.now(), x.into(), y.into(), all, all);
+            pointer.frame();
+        });
+    }
+
+    pub fn press_button(&self, button: MouseButton, is_down: bool) {
+        // From Linux' input-event-codes.h.
+        let code = match button {
+            MouseButton::Left => 0x110,
+            MouseButton::Right => 0x111,
+            MouseButton::Middle => 0x112,
+            MouseButton::Back => 0x113,
+            MouseButton::Forward => 0x114,
+        };
+        let state = match is_down {
+            true => ButtonState::Pressed,
+            false => ButtonState::Released,
+        };
+        self.with(|devices| {
+            devices.pointer.button(devices.now(), code, state);
+            devices.pointer.frame();
+        });
+    }
+
+    pub fn scroll(&self, x: i16, y: i16) {
+        self.with(|devices| {
+            let time = devices.now();
+            for (axis, (distance, steps)) in [
+                (Axis::HorizontalScroll, wheel(x.into())),
+                // Down is positive here.
+                (Axis::VerticalScroll, wheel(-i32::from(y))),
+            ] {
+                if distance == 0. {
+                    continue;
+                }
+                match steps {
+                    Some(steps) => {
+                        devices.pointer.axis_discrete(time, axis, distance, steps);
+                        devices.pointer.axis_source(AxisSource::Wheel);
+                    }
+                    None => {
+                        devices.pointer.axis(time, axis, distance);
+                        devices.pointer.axis_source(AxisSource::Continuous);
+                    }
+                }
+            }
+            devices.pointer.frame();
+        });
+    }
+
+    /// Programs repeat held keys themselves.
+    pub fn press_key(&self, key: u16, is_down: bool, is_repeated: bool) {
+        let Some(code) = keys::to_linux(key).filter(|_| !is_repeated) else {
+            return;
+        };
+        self.with(|devices| devices.press(code, is_down));
+    }
+}
+
+/// How far a wheel scrolls, and how many whole steps that is. Steps have 120 parts.
+fn wheel(amount: i32) -> (f64, Option<i32>) {
+    const STEP: f64 = 15.;
+    let steps = (amount % 120 == 0).then_some(amount / 120);
+    (f64::from(amount) / 120. * STEP, steps)
+}
+
+#[derive(Default)]
+struct Answers {
+    names: HashMap<usize, String>,
+    keymap: Option<(OwnedFd, u32)>,
+}
+
+struct Devices {
+    connection: Connection,
+    queue: EventQueue<Answers>,
+    answers: Answers,
+    pointer: ZwlrVirtualPointerV1,
+    keyboard: ZwpVirtualKeyboardV1,
+    /// Which keys like shift are held, because the desktop wants to be told.
+    keys: xkb::State,
+    start: Instant,
+}
+
+// The state is only a pointer to memory that nobody else uses.
+unsafe impl Send for Devices {}
+
+impl Devices {
+    fn new(monitor: &str) -> Result<Self> {
+        let connection = Connection::connect_to_env().context("no Wayland desktop is running")?;
+        let (globals, mut queue) = registry_queue_init::<Answers>(&connection)?;
+        let handle = queue.handle();
+        let missing = "this desktop doesn't let other programs use the mouse and the keyboard";
+        let pointers: ZwlrVirtualPointerManagerV1 = globals.bind(&handle, 2..=2, ()).context(missing)?;
+        let keyboards: ZwpVirtualKeyboardManagerV1 = globals.bind(&handle, 1..=1, ()).context(missing)?;
+        let seat: WlSeat = globals.bind(&handle, 1..=5, ()).context(missing)?;
+        let real_keyboard = seat.get_keyboard(&handle, ());
+        let list = globals.contents().clone_list();
+        let outputs: Vec<WlOutput> = list
+            .iter()
+            .filter(|global| global.interface == WlOutput::interface().name && global.version >= 4)
+            .enumerate()
+            .map(|(index, global)| globals.registry().bind(global.name, 4, &handle, index))
+            .collect();
+        let mut answers = Answers::default();
+        queue.roundtrip(&mut answers)?;
+
+        let output = (outputs.iter().enumerate())
+            .find(|(index, _)| answers.names.get(index).is_some_and(|name| name == monitor))
+            .context("that monitor is gone")?
+            .1;
+        let pointer = pointers.create_virtual_pointer_with_output(Some(&seat), Some(output), &handle, ());
+        // The same letters as on the keyboard in front of the computer.
+        let (file, size) = answers.keymap.take().context("this computer has no keyboard layout")?;
+        let keyboard = keyboards.create_virtual_keyboard(&seat, &handle, ());
+        keyboard.keymap(Format::XkbV1.into(), file.as_fd(), size);
+        let keys = xkb::State::new(&read_keymap(file, size)?);
+        if real_keyboard.version() >= 3 {
+            real_keyboard.release();
+        }
+        queue.roundtrip(&mut answers)?;
+        Ok(Self {
+            connection,
+            queue,
+            answers,
+            pointer,
+            keyboard,
+            keys,
+            start: Instant::now(),
+        })
+    }
+
+    /// In milliseconds, from any start.
+    fn now(&self) -> u32 {
+        self.start.elapsed().as_millis() as u32
+    }
+
+    fn press(&mut self, code: u16, is_down: bool) {
+        // Keymaps count from 8 for historical reasons.
+        let key = xkb::Keycode::new(u32::from(code) + 8);
+        let direction = match is_down {
+            true => xkb::KeyDirection::Down,
+            false => xkb::KeyDirection::Up,
+        };
+        self.keyboard.key(self.now(), code.into(), is_down.into());
+        if self.keys.update_key(key, direction) != 0 {
+            let held = |kind| self.keys.serialize_mods(kind);
+            self.keyboard.modifiers(
+                held(xkb::STATE_MODS_DEPRESSED),
+                held(xkb::STATE_MODS_LATCHED),
+                held(xkb::STATE_MODS_LOCKED),
+                self.keys.serialize_layout(xkb::STATE_LAYOUT_EFFECTIVE),
+            );
+        }
+    }
+
+    fn send(&mut self) -> Result<()> {
+        self.connection.flush()?;
+        // Nothing that the desktop says matters, but it has to be taken away. An error also comes from here.
+        if let Some(reading) = self.queue.prepare_read() {
+            match reading.read() {
+                Err(wayland_client::backend::WaylandError::Io(error))
+                    if error.kind() == std::io::ErrorKind::WouldBlock => {}
+                result => {
+                    result?;
+                }
+            }
+        }
+        self.queue.dispatch_pending(&mut self.answers)?;
+        Ok(())
+    }
+}
+
+impl Drop for Devices {
+    fn drop(&mut self) {
+        self.pointer.destroy();
+        self.keyboard.destroy();
+        let _ = self.connection.flush();
+    }
+}
+
+fn read_keymap(file: OwnedFd, size: u32) -> Result<xkb::Keymap> {
+    ensure!(size < 16 << 20, "the keyboard layout is too large");
+    let mut text = vec![0; size as usize];
+    File::from(file).read_exact_at(&mut text, 0)?;
+    // It ends with a zero, like texts in C.
+    let end = text.iter().position(|byte| *byte == 0).unwrap_or(text.len());
+    text.truncate(end);
+    let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
+    let (format, flags) = (xkb::KEYMAP_FORMAT_TEXT_V1, xkb::KEYMAP_COMPILE_NO_FLAGS);
+    xkb::Keymap::new_from_string(&context, String::from_utf8(text)?, format, flags)
+        .context("the keyboard layout can't be read")
+}
+
+impl Dispatch<WlRegistry, GlobalListContents> for Answers {
+    fn event(
+        _: &mut Self,
+        _: &WlRegistry,
+        _: wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<WlOutput, usize> for Answers {
+    fn event(
+        answers: &mut Self,
+        _: &WlOutput,
+        event: wl_output::Event,
+        index: &usize,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_output::Event::Name { name } = event {
+            answers.names.insert(*index, name);
+        }
+    }
+}
+
+impl Dispatch<WlKeyboard, ()> for Answers {
+    fn event(
+        answers: &mut Self,
+        _: &WlKeyboard,
+        event: wl_keyboard::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_keyboard::Event::Keymap {
+            format: WEnum::Value(Format::XkbV1),
+            fd,
+            size,
+        } = event
+        {
+            answers.keymap = Some((fd, size));
+        }
+    }
+}
+
+delegate_noop!(Answers: ignore WlSeat);
+delegate_noop!(Answers: ZwlrVirtualPointerManagerV1);
+delegate_noop!(Answers: ZwlrVirtualPointerV1);
+delegate_noop!(Answers: ZwpVirtualKeyboardManagerV1);
+delegate_noop!(Answers: ZwpVirtualKeyboardV1);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wheels_scroll_in_steps() {
+        assert_eq!(wheel(120), (15., Some(1)));
+        assert_eq!(wheel(-240), (-30., Some(-2)));
+        assert_eq!(wheel(30), (3.75, None));
+        assert_eq!(wheel(0).0, 0.);
+    }
+}

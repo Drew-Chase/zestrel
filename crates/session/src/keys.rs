@@ -96,6 +96,37 @@ pub fn to_windows(key: u16) -> Option<(u16, bool)> {
     }
 }
 
+/// The number that Linux gives a key, from its input-event-codes.h. Most are the same as the old scan codes.
+pub fn to_linux(key: u16) -> Option<u16> {
+    let scan = KEYS.iter().find(|known| known.0 == key)?.1;
+    Some(match scan {
+        _ if key == PAUSE => 119,
+        0x64..=0x6E => 183 + scan - 0x64,
+        0x76 => 194,
+        0x01..=0x58 => scan,
+        0xE01C => 96,
+        0xE01D => 97,
+        0xE035 => 98,
+        0xE037 => 99,
+        0xE038 => 100,
+        0xE045 => 69,
+        0xE047..=0xE049 => 102 + scan - 0xE047,
+        0xE04B => 105,
+        0xE04D => 106,
+        0xE04F..=0xE053 => 107 + scan - 0xE04F,
+        0xE020 => 113,
+        0xE02E => 114,
+        0xE030 => 115,
+        0xE05B..=0xE05D => 125 + scan - 0xE05B,
+        0x73 => 89,
+        0x79 => 92,
+        0x70 => 93,
+        0x7B => 94,
+        0x7D => 124,
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,6 +149,24 @@ mod tests {
         assert_eq!(to_windows(0x53), Some((0x45, false)));
         assert_eq!(to_windows(0x52), Some((0x48, true)));
         assert_eq!(to_windows(0xFFFF), None);
+    }
+
+    #[test]
+    fn linux_knows_every_key() {
+        let codes: Vec<_> = KEYS.iter().map(|key| to_linux(key.0)).collect();
+        for (index, code) in codes.iter().enumerate() {
+            assert!(code.is_some() && !codes[..index].contains(code), "{:x?}", KEYS[index]);
+        }
+        let expected = [
+            (0x04, 30),
+            (0x4F, 106),
+            (0x52, 103),
+            (0x4C, 111),
+            (0x73, 194),
+            (LEFT_SYSTEM, 125),
+        ];
+        assert!(expected.iter().all(|(key, code)| to_linux(*key) == Some(*code)));
+        assert_eq!(to_linux(0xFFFF), None);
     }
 
     #[test]

@@ -23,6 +23,14 @@ windows = { version = "0.62", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+zestrel_media.workspace = true
+wayland-client = "0.31"
+wayland-protocols-misc = { version = "0.3", features = ["client"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+xkbcommon = "0.8"
+zbus = "5"
+
 [dev-dependencies]
 iroh-base.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }
