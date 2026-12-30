@@ -37,6 +37,10 @@ objc2-core-video = "0.3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
+rustix = { version = "1", features = ["event"] }
+# The app has the connection to the desktop, and this uses it too.
+wayland-client = { version = "0.31", features = ["system"] }
+wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 ksni = { version = "0.4", default-features = false, features = ["blocking", "zruntime"] }
 zbus = "5"

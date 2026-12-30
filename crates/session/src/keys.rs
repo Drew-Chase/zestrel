@@ -127,6 +127,17 @@ pub fn to_linux(key: u16) -> Option<u16> {
     })
 }
 
+/// The other way around, for keyboards that Linux reports.
+pub fn from_linux(code: u16) -> Option<u16> {
+    KEYS.iter().find(|key| to_linux(key.0) == Some(code)).map(|key| key.0)
+}
+
+/// Whether holding a key does the same as pressing it again and again.
+pub fn repeats(key: u16) -> bool {
+    // Shift and its friends, and the keys that switch something on.
+    !matches!(key, LEFT_CONTROL..=0xE7 | CAPS_LOCK | 0x47 | 0x53)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,7 +177,13 @@ mod tests {
             (LEFT_SYSTEM, 125),
         ];
         assert!(expected.iter().all(|(key, code)| to_linux(*key) == Some(*code)));
+        assert!(
+            KEYS.iter()
+                .all(|key| to_linux(key.0).and_then(from_linux) == Some(key.0))
+        );
         assert_eq!(to_linux(0xFFFF), None);
+        assert_eq!(from_linux(0), None);
+        assert!(repeats(0x04) && !repeats(LEFT_SHIFT) && !repeats(CAPS_LOCK));
     }
 
     #[test]

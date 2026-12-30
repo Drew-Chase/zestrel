@@ -9,6 +9,7 @@ mod controls;
 mod friends;
 mod identity;
 mod indicator;
+#[cfg(not(target_os = "macos"))]
 mod keyboard;
 mod online;
 mod pages;

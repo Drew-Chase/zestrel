@@ -31,6 +31,15 @@ const LINES_PER_STEP: f32 = 3.;
 const PIXELS_PER_STEP: f32 = 60.;
 /// In the units of a wheel.
 const STEP: f32 = 120.;
+/// Gives the keyboard back on Linux, where people switch windows and workspaces with it.
+const RELEASE_KEY: &str = "k";
+const RELEASE_MODIFIERS: Modifiers = Modifiers {
+    control: true,
+    alt: true,
+    shift: true,
+    platform: false,
+    function: false,
+};
 
 enum State {
     Connecting,
@@ -57,8 +66,10 @@ pub struct SessionWindow {
     has_caps_lock: Option<bool>,
     /// What is left of scrolling after whole units were sent.
     scrolled: Point<f32>,
-    #[cfg(windows)]
+    #[cfg(not(target_os = "macos"))]
     grab: Option<crate::keyboard::Grab>,
+    /// The user took the keyboard back, to reach this desktop's own shortcuts.
+    is_keyboard_here: bool,
     is_bar_wanted: bool,
     has_system_frame: bool,
     may_drag_window: bool,
@@ -163,6 +174,7 @@ impl SessionWindow {
             this.update(cx, |this, cx| {
                 if this.press(&stroke.key, stroke.modifiers, window) {
                     cx.stop_propagation();
+                    cx.notify();
                 }
             })
             .ok();
@@ -186,8 +198,9 @@ impl SessionWindow {
             modifiers: Modifiers::default(),
             has_caps_lock: None,
             scrolled: Point::default(),
-            #[cfg(windows)]
+            #[cfg(not(target_os = "macos"))]
             grab: None,
+            is_keyboard_here: false,
             is_bar_wanted: false,
             has_system_frame,
             may_drag_window: false,
@@ -203,6 +216,7 @@ impl SessionWindow {
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.visit = None;
         self.state = State::Connecting;
+        self.is_keyboard_here = false;
         let (line, device) = (self.line.clone(), self.device);
         let player = self.screen.player();
         self._work = cx.spawn_in(window, async move |this, cx| {
@@ -290,12 +304,12 @@ impl SessionWindow {
 
     /// The other computer gets the keyboard only while this window has it.
     fn follow_focus(&mut self, window: &Window) {
-        let has_keyboard = window.is_window_active() && self.is_live();
-        #[cfg(windows)]
+        let has_keyboard = window.is_window_active() && self.is_live() && !self.is_keyboard_here;
+        #[cfg(not(target_os = "macos"))]
         match (has_keyboard, &self.grab, &self.visit) {
             (true, None, Some(visit)) => {
                 let sender = visit.sender();
-                self.grab = crate::keyboard::Grab::new(move |input| sender.act(input));
+                self.grab = crate::keyboard::Grab::new(window, move |input| sender.act(input));
             }
             (false, Some(_), _) => self.grab = None,
             _ => {}
@@ -308,15 +322,32 @@ impl SessionWindow {
 
     /// Whether keys go to the other computer before the app hears of them.
     fn has_grab(&self) -> bool {
-        #[cfg(windows)]
+        #[cfg(not(target_os = "macos"))]
         return self.grab.is_some();
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
         false
+    }
+
+    /// Whether the app has to pass on what it hears about keys.
+    fn passes_keys(&self) -> bool {
+        !self.has_grab() && !self.is_keyboard_here
     }
 
     /// Returns whether the other computer got the key.
     fn press(&mut self, name: &str, modifiers: Modifiers, window: &Window) -> bool {
-        if self.has_grab() || !self.is_live() || !self.focus.is_focused(window) {
+        if !self.is_live() || self.is_keyboard_here {
+            return false;
+        }
+        if cfg!(target_os = "linux") && name.eq_ignore_ascii_case(RELEASE_KEY) && modifiers == RELEASE_MODIFIERS {
+            self.is_keyboard_here = true;
+            self.follow_focus(window);
+            return true;
+        }
+        if self.has_grab() {
+            // The other computer already has it, so the app must not react as well.
+            return true;
+        }
+        if !self.focus.is_focused(window) {
             return false;
         }
         self.hold(modifiers);
@@ -332,14 +363,14 @@ impl SessionWindow {
     }
 
     fn release(&mut self, event: &KeyUpEvent) {
-        if let Some(key) = keys::from_name(&event.keystroke.key).filter(|_| !self.has_grab()) {
+        if let Some(key) = keys::from_name(&event.keystroke.key).filter(|_| self.passes_keys()) {
             self.act(Input::Key { key, is_down: false });
         }
     }
 
     /// Presses and releases what changed about shift and its friends.
     fn hold(&mut self, new: Modifiers) {
-        if self.has_grab() {
+        if !self.passes_keys() {
             return;
         }
         let old = std::mem::replace(&mut self.modifiers, new);
@@ -361,7 +392,7 @@ impl SessionWindow {
 
     fn change_modifiers(&mut self, event: &ModifiersChangedEvent) {
         self.hold(event.modifiers);
-        if self.has_grab() {
+        if !self.passes_keys() {
             return;
         }
         let had = self.has_caps_lock.replace(event.capslock.on);
@@ -487,7 +518,18 @@ impl SessionWindow {
                     .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)))
                     .test_support(),
             );
-        let handle = div().gap(px(12.)).child(name).children(quality);
+        let hint = (cfg!(target_os = "linux") && self.is_live()).then(|| {
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(px(12.))
+                .text_color(theme::haze())
+                .child(match self.is_keyboard_here {
+                    true => "Click the picture to use the keyboard there",
+                    false => "Ctrl+Alt+Shift+K frees the keyboard",
+                })
+        });
+        let handle = div().gap(px(12.)).child(name).children(quality).children(hint);
         match self.has_system_frame || window.is_fullscreen() {
             true => div()
                 .flex()
@@ -519,6 +561,10 @@ impl SessionWindow {
         );
         let pressed = cx.listener(|this, event: &MouseDownEvent, window, cx| {
             this.focus.focus(window, cx);
+            if std::mem::take(&mut this.is_keyboard_here) {
+                this.follow_focus(window);
+                cx.notify();
+            }
             // The app doesn't always hear when shift or control is let go, for example while another window is active.
             this.hold(event.modifiers);
             this.click(event.position, event.button, true);
