@@ -28,15 +28,12 @@ jobs:
       - run: just linux-deps
       - run: just ci
 
-  # Hosted Windows and macOS machines can't run the MySQL container, so the server is tested on Linux only.
-  desktop:
-    name: Desktop on ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
+  # Hosted Windows machines can't run the MySQL container, so the server is tested on Linux only.
+  # macOS is left out for now: GitHub often has no free Mac, and that held up releases for Windows and Linux.
+  windows:
+    name: Desktop on Windows
+    runs-on: windows-latest
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v7
       - run: rustup show

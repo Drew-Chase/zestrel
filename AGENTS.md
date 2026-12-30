@@ -162,7 +162,8 @@ When reasoning about a change or answering a question about impact, work through
 ## Platform Considerations
 
 - **Target(s):** ordinary desktops and gaming PCs. The API runs on Linux behind a reverse proxy.
-- **Development is on Windows:** watch path separators and line endings. CI builds macOS and Linux.
+- **Development is on Windows:** watch path separators and line endings. CI builds Windows and Linux. macOS is on hold:
+  its code stays, but nothing checks it, because GitHub often has no free Mac.
 - **File system / permissions:** file copying must run as the signed-in user, never as a
   system service.
 - **Failure modes:** treat the other peer and all network input as untrusted. Handle packet

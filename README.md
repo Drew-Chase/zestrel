@@ -51,7 +51,7 @@ curl -fsSL https://zestrel.app/install.sh | sh -s -- --uninstall --purge
 
 Connecting *from* Linux works on Hyprland. The other computer gets every key, also shortcuts such as Super+2. Press
 Ctrl+Alt+Shift+K to use the keyboard on your own desktop again, and click the picture to give it back. Connecting *from*
-macOS is built in, but not tried on a real computer yet.
+macOS is on hold. Its code is there, but it is neither checked automatically nor tried on a real computer yet.
 
 ## Linux
 
