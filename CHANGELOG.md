@@ -13,9 +13,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   settings. Friends never see these screens.
 - A Ctrl+Alt+Del button while you control a computer that allows it.
 
+### Changed
+
+- Everything is more compact, and what is selected is easier to read.
+- The Linux installer downloads from zestrel.app.
+
 ### Fixed
 
-- The picture no longer stays fuzzy after short hiccups of the network, which Wi-Fi has all the time.
+- Pictures have smooth edges.
+- The picture no longer stays fuzzy after short hiccups of the network.
 - A still picture becomes sharp on slow connections and large monitors too, and full pictures survive more lost packets.
 - Keys are no longer repeated on Linux computers when the network stands still while they are pressed.
 - On Hyprland, full screen no longer switches HDR off and on, which made monitors go dark for seconds.

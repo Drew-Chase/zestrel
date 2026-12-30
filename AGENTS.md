@@ -22,7 +22,7 @@ an account and introduces them to each other. See [README.md](README.md).
 | `zestrel_server` | `apps/server` | JSON API, no web pages | The owner's server |
 | `zestrel_relay` | `apps/relay` | Relay for connections that can't be direct, built on iroh-relay | The owner's server |
 | `zestrel_hosting` | `crates/hosting` | Restarts the server and the relay after an upload | The owner's server |
-| website | `website` | Static page for zestrel.app, Vite and Tailwind | The owner's web host |
+| website | `website` | Static pages for zestrel.app, Vite and Tailwind. Scripts ask the API for versions | The owner's web host |
 | `zestrel_client` | `crates/client` | How the app talks to the API, also used by the API's tests | Everywhere |
 | `zestrel_media` | `crates/media` | Captures, encodes, decodes and shows the screen | Capture, encode and show: Windows, Linux. Decode: everywhere |
 | `zestrel_net` | `crates/net` | Connections between computers (iroh), video packets, bitrate | Everywhere |
@@ -66,6 +66,9 @@ Key facts:
   program, the private key is a GitHub secret. File names carry the version, so never change how they are built: older
   copies look for them. The app asks the service with control code 200, which takes no other input, because every user
   may send it. The service runs as SYSTEM, so it only trusts files in folders that only admins can write to.
+- **Releases on the website:** `apps/server/src/util/releases.rs` asks GitHub for the versions every ten minutes, and
+  `/releases/{version}/{file}` passes files on. Never link people to GitHub, apart from the link that says so. Deploy the API
+  before website changes that need it.
 - **System host:** see [docs/windows-host.md](docs/windows-host.md). It runs as SYSTEM, off until an admin allows it, with
   its own key and token in the table `hosts`. The server sends the account's own computers there and friends to the app,
   always. The app may only tell it whether it shows the guests, and to end a session: any program of the user could do the
