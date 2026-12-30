@@ -25,6 +25,8 @@ Releases can't be made while `key.pub` is empty.
 
 ## Every release
 
+Write what changed into [CHANGELOG.md](../CHANGELOG.md) first, under the new version.
+
 ```sh
 just publish 0.2.0
 ```
@@ -36,6 +38,9 @@ The workflow [release.yml](../.github/workflows/release.yml) then runs the tests
 each installer on GitHub's computers, and publishes only when all of that works. Tags with a hyphen, such as
 `v0.2.0-beta.1`, become prereleases, which nobody is updated to. Started by hand on GitHub, the workflow builds and
 tests without publishing.
+
+Afterwards it publishes the website again, whose downloads carry the version from `Cargo.toml`. Prereleases skip that, so
+don't change the website while `Cargo.toml` has the version of one.
 
 ## What gets installed
 

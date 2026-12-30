@@ -118,3 +118,11 @@ jobs:
           preview=()
           if [[ "$TAG" == *-* ]]; then preview=(--prerelease); fi
           gh release create "$TAG" dist/* --verify-tag --title "$TAG" --notes "" "${preview[@]}"
+
+  website:
+    name: Offer it on the website
+    # Prereleases are only on GitHub.
+    if: github.ref_type == 'tag' && !contains(github.ref_name, '-')
+    needs: publish
+    uses: ./.github/workflows/deploy-website.yml
+    secrets: inherit

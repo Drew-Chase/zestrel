@@ -11,7 +11,7 @@ Connections go straight from one computer to the other and are encrypted end to 
 
 ## Installing
 
-Everything is on the [releases page](https://github.com/Drew-Chase/zestrel/releases), once there is a first release.
+Everything is on the [releases page](https://github.com/Drew-Chase/zestrel/releases).
 
 **Windows:** run the file ending in `setup.exe`. Windows warns about an unknown publisher, because Zestrel isn't signed yet.
 
