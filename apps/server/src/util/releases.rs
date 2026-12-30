@@ -79,7 +79,10 @@ impl Releases {
 		Self::new(GITHUB)
 	}
 
-	#[expect(deprecated, reason = "aws-lc-rs is written in C, and would need its own setup in the static build")]
+	#[expect(
+		deprecated,
+		reason = "aws-lc-rs is written in C, and would need its own setup in the static build"
+	)]
 	pub fn new(source: &str) -> Self {
 		// Fails when there already is one, which is just as good.
 		let _ = rustls::crypto::ring::default_provider().install_default();

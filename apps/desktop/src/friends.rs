@@ -79,9 +79,7 @@ fn row(email: &str, text: &'static str, buttons: Div) -> Div {
                     .min_w_0()
                     .child(
                         // In full, because it is all there is to tell who this is.
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(email.to_owned()),
+                        div().font_weight(FontWeight::SEMIBOLD).child(email.to_owned()),
                     )
                     .child(note(text)),
             )

@@ -127,12 +127,20 @@ async fn download(
 			.insert_header((CONTENT_TYPE, "application/octet-stream"))
 			.insert_header((CONTENT_DISPOSITION, format!("attachment; filename=\"{}\"", file.name)));
 	}
-	let kept = if is_latest { "public, max-age=300" } else { "public, max-age=86400" };
+	let kept = if is_latest {
+		"public, max-age=300"
+	} else {
+		"public, max-age=86400"
+	};
 	answer
 		.insert_header((CACHE_CONTROL, kept))
 		.insert_header((X_CONTENT_TYPE_OPTIONS, "nosniff"))
 		.insert_header((ACCEPT_RANGES, "bytes"));
-	if let Some(range) = found.headers().get("Content-Range").and_then(|range| range.to_str().ok()) {
+	if let Some(range) = found
+		.headers()
+		.get("Content-Range")
+		.and_then(|range| range.to_str().ok())
+	{
 		answer.insert_header((CONTENT_RANGE, range));
 	}
 	if let Some(length) = found.content_length() {

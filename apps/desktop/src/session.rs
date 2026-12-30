@@ -659,7 +659,11 @@ impl SessionWindow {
 }
 
 fn bar_button(id: impl Into<gpui_kit::ElementId>, text: impl Into<SharedString>) -> gpui_kit::Stateful<Div> {
-    small_button(id, text).px(px(10.)).py(px(2.)).text_size(px(12.)).line_height(px(16.))
+    small_button(id, text)
+        .px(px(10.))
+        .py(px(2.))
+        .text_size(px(12.))
+        .line_height(px(16.))
 }
 
 /// Turns a place in the window into one on the monitor, from 0 to 65535. Places beside the video count as its edge.

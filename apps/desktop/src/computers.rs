@@ -10,9 +10,7 @@ use uuid::Uuid;
 use zestrel_protocol::{Device, SharedDevice};
 
 use crate::account::{Online, last_seen};
-use crate::controls::{
-    card, card_title, field, heading, lead, note, page, problem, small_button, small_main_button,
-};
+use crate::controls::{card, card_title, field, heading, lead, note, page, problem, small_button, small_main_button};
 use crate::indicator::said_of;
 use crate::shell::{Page, Shell};
 use crate::{assets, theme};

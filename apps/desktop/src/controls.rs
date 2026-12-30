@@ -3,8 +3,8 @@
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::{
     App, Div, ElementId, Entity, Focusable, FontWeight, InteractiveElement, IntoElement, ParentElement, Role,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, TestSupportExt, Window, div,
-    prelude::FluentBuilder, px, rgba, transparent_black,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, TestSupportExt, Window, div, prelude::FluentBuilder,
+    px, rgba, transparent_black,
 };
 
 use crate::theme;

@@ -30,7 +30,12 @@ pub(super) struct Server {
 impl Server {
 	pub(super) async fn start(pool: MySqlPool) -> Self {
 		let outbox = Arc::<Mutex<Vec<Mail>>>::default();
-		let services = Services::new(pool.clone(), Mailer::Outbox(outbox.clone()), relay(), Releases::official());
+		let services = Services::new(
+			pool.clone(),
+			Mailer::Outbox(outbox.clone()),
+			relay(),
+			Releases::official(),
+		);
 		let server = HttpServer::new(move || App::new().configure(|cfg| services.register(cfg)))
 			.workers(1)
 			.shutdown_timeout(0)
