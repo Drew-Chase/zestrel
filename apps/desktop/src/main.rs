@@ -7,6 +7,8 @@ mod background;
 mod computers;
 mod controls;
 mod friends;
+#[cfg(target_os = "linux")]
+mod hyprland;
 mod identity;
 mod indicator;
 #[cfg(not(target_os = "macos"))]

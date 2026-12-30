@@ -252,6 +252,9 @@ impl SessionWindow {
         match event {
             Event::Connected => {
                 self.state = State::Connected;
+                // Full screen doesn't only begin with our own button.
+                #[cfg(target_os = "linux")]
+                std::thread::spawn(crate::hyprland::keep_hdr);
                 self.follow_focus(window);
             }
             Event::Screens { screens, shown } => {
@@ -470,6 +473,8 @@ impl SessionWindow {
 
     fn toggle_fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.is_bar_wanted = false;
+        #[cfg(target_os = "linux")]
+        crate::hyprland::keep_hdr();
         window.toggle_fullscreen();
         self.focus.focus(window, cx);
         cx.notify();
