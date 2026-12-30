@@ -7135,6 +7135,7 @@ dependencies = [
  "data-encoding",
  "flate2",
  "iroh-base",
+ "jiff 1.1.1",
  "resvg",
  "serde",
  "serde_json",

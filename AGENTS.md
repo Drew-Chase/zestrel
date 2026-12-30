@@ -199,6 +199,7 @@ When reasoning about a change or answering a question about impact, work through
   containers of other projects that also use a `.docker` folder.
 - A push to `master` publishes the website, API and relay over FTP. See [docs/deployment.md](docs/deployment.md).
 - A tag `v*.*.*` builds and publishes a release. `just publish <version>` makes one, and only when the user asks.
+  Every version needs its own notes in `CHANGELOG.md`, betas too: write them under "Unreleased" with each change.
 - `apps/server` is formatted with tabs, everything else with spaces.
 - Never commit secrets, private keys, or credentials
 - Never use Python for any tooling or scripts

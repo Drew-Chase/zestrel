@@ -182,7 +182,7 @@ update-key file=(home_directory() / "zestrel-update-key.txt"):
     gh secret set --env-file "{{file}}"
     @echo "Commit {{update_key}}. Move {{file}} into your password manager."
 
-[doc("Fails when a tag doesn't match the version in Cargo.toml, or updates can't be signed yet")]
+[doc("Fails when a tag doesn't match the version in Cargo.toml, has no changelog, or updates can't be signed yet")]
 [group("release")]
 check-release tag:
     {{packager}} check-tag {{tag}}
@@ -192,12 +192,18 @@ check-release tag:
 sign:
     {{packager}} sign dist {{update_key}}
 
-[doc("Sets the version, commits and tags it, and pushes both. GitHub then builds and publishes the release")]
+[doc("Shows what CHANGELOG.md says about a version, as it goes on the release's page")]
+[group("release")]
+release-notes version:
+    @{{packager}} notes {{version}}
+
+[doc("Gives the unreleased notes and the project a version, commits and tags it, and pushes both. Needs those notes. GitHub then builds and publishes the release")]
 [group("release")]
 publish version:
+    {{packager}} release-changelog {{version}}
     {{packager}} set-version {{version}}
     cargo update --workspace
-    git commit --message "Release {{version}}" -- Cargo.toml Cargo.lock
+    git commit --message "Release {{version}}" -- Cargo.toml Cargo.lock CHANGELOG.md
     git tag v{{version}}
     git push --atomic origin HEAD v{{version}}
 

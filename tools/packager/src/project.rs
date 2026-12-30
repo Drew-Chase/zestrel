@@ -17,6 +17,10 @@ impl Project {
         Ok(Self { root, version })
     }
 
+    pub fn changelog(&self) -> Result<String> {
+        fs::read_to_string(self.root.join("CHANGELOG.md")).context("CHANGELOG.md can't be read")
+    }
+
     pub fn check_tag(&self, tag: &str) -> Result<()> {
         ensure!(
             tag == format!("v{}", self.version),

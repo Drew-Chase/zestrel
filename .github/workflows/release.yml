@@ -110,11 +110,12 @@ jobs:
       - run: just sign
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
-      - name: Create the release with an empty changelog
+      - name: Create the release with its part of the changelog
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
           preview=()
           if [[ "$TAG" == *-* ]]; then preview=(--prerelease); fi
-          gh release create "$TAG" dist/* --verify-tag --title "$TAG" --notes "" "${preview[@]}"
+          just release-notes "$TAG" > notes.md
+          gh release create "$TAG" dist/* --verify-tag --title "$TAG" --notes-file notes.md "${preview[@]}"

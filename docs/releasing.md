@@ -1,6 +1,6 @@
 # Releasing
 
-A tag such as `v0.2.0` makes a release on GitHub, with an empty changelog and these files:
+A tag such as `v0.2.0` makes a release on GitHub, with its part of the changelog and these files:
 
 | File | For |
 |---|---|
@@ -25,21 +25,22 @@ Releases can't be made while `key.pub` is empty.
 
 ## Every release
 
-Write what changed into [CHANGELOG.md](../CHANGELOG.md) first, under the new version.
+Write what changed since the last version into [CHANGELOG.md](../CHANGELOG.md) first, under "Unreleased". That goes for
+betas too. A version that ends its betas sums up what they brought, because most people never saw them.
 
 ```sh
 just publish 0.2.0
 ```
 
-This sets the version in `Cargo.toml`, commits, tags and pushes. A tag made by hand works too, when it matches the
-version in `Cargo.toml`: `just check-release v0.2.0` tells. The first release can simply be the tag `v0.1.0`.
+This moves the unreleased notes to the new version, sets the version in `Cargo.toml`, commits, tags and pushes. It stops
+when there are no notes. A tag made by hand works too, when it matches the version in `Cargo.toml` and has notes: `just check-release v0.2.0` tells. The first release can simply be the tag `v0.1.0`.
 
 The workflow [release.yml](../.github/workflows/release.yml) then runs the tests, builds, installs, updates and removes
 each installer on GitHub's computers, and publishes only when all of that works. Tags with a hyphen, such as
 `v0.2.0-beta.1`, become prereleases, which nobody is updated to. Started by hand on GitHub, the workflow builds and
 tests without publishing.
 
-The website needs nothing: it asks the API, which looks at GitHub every ten minutes. Notes written or changed on the release's
+The website needs nothing: it asks the API, which looks at GitHub every ten minutes. Notes changed later on the release's
 page on GitHub reach the [changelog](https://zestrel.app/changelog/) the same way. It lists prereleases too, marked as previews.
 
 People never have to visit GitHub: the API passes the files on, under `https://api.zestrel.app/releases/VERSION/FILE`. The version
