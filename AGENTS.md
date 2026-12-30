@@ -59,6 +59,10 @@ Key facts:
   images the encoder shares. Hyprland reports the whole screen as changed every time, so `vulkan/differences.rs` compares
   the last two pictures on the card. `crates/session/src/computer/linux.rs` uses `wlr-virtual-pointer` and
   `virtual-keyboard`, and `check()` there decides whether a computer can host. The visitor always sees an arrow.
+- **Viewing from Linux:** `apps/desktop/src/keyboard/linux.rs` listens on GPUI's own Wayland connection, so it gets keys
+  by place, and asks the desktop with `keyboard-shortcuts-inhibit` to leave its shortcuts alone. It repeats held keys
+  itself, because Windows hosts need that. Ctrl+Alt+Shift+K frees the keyboard until the picture is clicked. Tried on
+  Hyprland with a Windows host.
 - **Two apps on one PC:** `ZESTREL_PROFILE=name` gives a development build its own sign-in and settings, and
   `ZESTREL_API` points it elsewhere. `ZESTREL_THROUGH_MEMORY` draws video the way Linux does.
 - **Video:** `crates/media` encodes, decodes and draws H.264 through Vulkan on NVIDIA, AMD and Intel cards, on Windows
@@ -70,7 +74,7 @@ Key facts:
 - **Status:** accounts, the live list, friends, and sessions with Windows hosts work. A Linux host behind a firewall was
   reached from a second computer once the relay was there, and sent video. On Hyprland, mouse, keyboard, choosing a
   monitor, tray and background were tried on the computer itself, not yet from another one. Untested: rotated monitors,
-  autostart on Linux, and viewing from macOS and Linux. Next: KDE Plasma through the desktop portal, then X11. Decided but not built: a Windows service for the login screen and admin
+  autostart on Linux, and viewing from macOS. Next: KDE Plasma through the desktop portal, then X11. Decided but not built: a Windows service for the login screen and admin
   prompts, sound, controllers, and file copying in both directions.
   The look is settled, see [docs/design.md](docs/design.md): follow it in the app and on the website.
   Undecided: code signing, the license, pricing.

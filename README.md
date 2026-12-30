@@ -26,7 +26,9 @@ Connections go straight from one computer to the other and are encrypted end to 
 | Installers and automatic updates | Planned |
 | macOS hosting | Planned |
 
-Connecting *from* macOS and Linux is built in, but not tried on real computers yet.
+Connecting *from* Linux works on Hyprland. The other computer gets every key, also shortcuts such as Super+2. Press
+Ctrl+Alt+Shift+K to use the keyboard on your own desktop again, and click the picture to give it back. Connecting *from*
+macOS is built in, but not tried on a real computer yet.
 
 ## Linux
 
