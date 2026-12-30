@@ -12604,6 +12604,7 @@ dependencies = [
  "zestrel_net",
  "zestrel_protocol",
  "zestrel_session",
+ "zestrel_system",
  "zestrel_update",
 ]
 
@@ -12628,6 +12629,25 @@ dependencies = [
  "tracing",
  "uuid",
  "zestrel_protocol",
+]
+
+[[package]]
+name = "zestrel_host"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "windows 0.62.2",
+ "winresource",
+ "zestrel_brand",
+ "zestrel_client",
+ "zestrel_media",
+ "zestrel_net",
+ "zestrel_protocol",
+ "zestrel_session",
+ "zestrel_system",
 ]
 
 [[package]]
@@ -12746,6 +12766,7 @@ dependencies = [
  "windows 0.62.2",
  "windows-service",
  "winresource",
+ "zestrel_system",
  "zestrel_update",
 ]
 
@@ -12767,6 +12788,20 @@ dependencies = [
  "zbus 5.19.2",
  "zestrel_media",
  "zestrel_net",
+ "zestrel_protocol",
+]
+
+[[package]]
+name = "zestrel_system"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "data-encoding",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
+ "windows 0.62.2",
  "zestrel_protocol",
 ]
 
