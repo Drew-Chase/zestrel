@@ -1,5 +1,7 @@
 # Installs, updates and removes Zestrel in every way it can be done. Needs an admin and a computer without Zestrel.
 $ErrorActionPreference = "Stop"
+# Started from a newer PowerShell, this one inherits module folders it can't use, and lacks commands such as Get-FileHash.
+$env:PSModulePath = [Environment]::GetEnvironmentVariable("PSModulePath", "Machine")
 $Installed = "$env:ProgramFiles\Zestrel"
 $Shortcut = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Zestrel.lnk"
 $Work = Join-Path $env:TEMP "zestrel-installer-test"
