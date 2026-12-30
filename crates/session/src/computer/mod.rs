@@ -1,14 +1,15 @@
 //! This computer as a host: its monitors, its mouse and its keyboard.
 
-use std::collections::BTreeSet;
+use std::ops::RangeInclusive;
 use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use zestrel_media::{Capture, Changes, Display, Encoder, Gpu, Image, VideoFormat, displays};
-use zestrel_net::{Cursor, FrameHeader, Input, MouseButton, Screen, ToViewer, link, send_frame, waiting};
+use zestrel_net::{Cursor, FrameHeader, Input, Screen, ToViewer, link, send_frame, waiting};
 
+use crate::held::Held;
 use crate::host::{Desk, Stage, Wish};
 
 #[cfg_attr(windows, path = "windows.rs")]
@@ -26,8 +27,12 @@ const EARLY: Duration = Duration::from_millis(2);
 /// How long a wish may go unnoticed.
 const LOOK_AFTER: Duration = Duration::from_millis(8);
 const KEYFRAME_PAUSE: Duration = Duration::from_millis(100);
-/// Pictures without a change that follow the last one, each making it sharper.
-const SHARPENING: u32 = 6;
+/// Pictures without a change follow the last one, each making it sharper. A slow network needs more of them.
+const SHARPENING: RangeInclusive<u32> = 6..=60;
+/// What a sharp picture needs altogether, per pixel.
+const SHARP_BITS: f64 = 0.25;
+/// Everything waits for a keyframe, so more of it may get lost than of others.
+const KEYFRAME_EXTRA: f64 = 0.3;
 /// Admin prompts and the login screen can't be captured. They go away again.
 const RETRY_AFTER: Duration = Duration::from_millis(250);
 /// Video that waits to be sent. More is late when it arrives.
@@ -63,12 +68,6 @@ impl ThisComputer {
     }
 }
 
-#[derive(Default)]
-struct Held {
-    keys: BTreeSet<u16>,
-    buttons: Vec<MouseButton>,
-}
-
 impl Desk for ThisComputer {
     fn show(&self, stage: Stage) -> Result<()> {
         let _awake = Awake::new();
@@ -101,6 +100,7 @@ impl Desk for ThisComputer {
 
     fn act(&self, input: Input) {
         let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        held.hear(Instant::now());
         match input {
             Input::Move { x, y } => self.hands.point(x, y),
             Input::Button { button, is_down } => {
@@ -112,21 +112,33 @@ impl Desk for ThisComputer {
             }
             Input::Scroll { x, y } => self.hands.scroll(x, y),
             Input::Key { key, is_down } => {
-                let is_new = match is_down {
-                    true => held.keys.insert(key),
-                    false => held.keys.remove(&key),
-                };
-                self.hands.press_key(key, is_down, !is_new);
+                if let Some(is_repeated) = held.key(key, is_down) {
+                    self.hands.press_key(key, is_down, is_repeated);
+                }
+            }
+            Input::StillHeld => {
+                for key in held.still(Instant::now()) {
+                    self.hands.press_key(key, true, false);
+                }
             }
             Input::ReleaseAll => {
-                std::mem::take(&mut held.keys)
-                    .into_iter()
-                    .for_each(|key| self.hands.press_key(key, false, false));
-                std::mem::take(&mut held.buttons)
+                let (keys, buttons) = held.release_all();
+                keys.into_iter().for_each(|key| self.hands.press_key(key, false, false));
+                buttons
                     .into_iter()
                     .for_each(|button| self.hands.press_button(button, false));
             }
             Input::Unknown => {}
+        }
+    }
+
+    fn miss_viewer(&self) {
+        // On Windows only the viewer repeats keys.
+        if system::REPEATS_KEYS {
+            let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+            for key in held.miss_viewer() {
+                self.hands.press_key(key, false, false);
+            }
         }
     }
 }
@@ -137,6 +149,12 @@ struct Letting<'a>(&'a ThisComputer);
 impl Drop for Letting<'_> {
     fn drop(&mut self) {
         self.0.act(Input::ReleaseAll);
+        // The next viewer may be an older one.
+        self.0
+            .held
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .forget_viewer();
         self.0.hands.stop();
     }
 }
@@ -235,7 +253,7 @@ impl Showing {
             }
             to_sharpen = match was_empty && !is_keyframe {
                 true => to_sharpen - 1,
-                false => SHARPENING,
+                false => sharpening(&encoder),
             };
             if to_sharpen == 0 {
                 let frame = self.next_frame - 1;
@@ -256,6 +274,7 @@ impl Showing {
             return Ok(false);
         }
         let extra = (link.loss * 2. + 0.05).min(0.4);
+        let extra = if keyframe { extra.max(KEYFRAME_EXTRA) } else { extra };
         encoder.set_bits_per_second((f64::from(link.bits_per_second) * 0.9 / (1. + extra)) as u32);
         let data = encoder.encode(picture, changes, keyframe)?;
         let format = encoder.format();
@@ -280,6 +299,14 @@ impl Showing {
             self.stage.tell(ToViewer::Cursor { cursor });
         }
     }
+}
+
+/// How many pictures it takes until everything is sharp.
+fn sharpening(encoder: &Encoder) -> u32 {
+    let format = encoder.format();
+    let needed = f64::from(format.width) * f64::from(format.height) * SHARP_BITS;
+    let each = f64::from(encoder.bits_per_second()) / f64::from(format.fps);
+    ((needed / each).ceil() as u32).clamp(*SHARPENING.start(), *SHARPENING.end())
 }
 
 fn describe(display: &Display) -> Screen {

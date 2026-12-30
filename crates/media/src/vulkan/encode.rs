@@ -203,6 +203,10 @@ impl Encoder {
         self.format
     }
 
+    pub fn bits_per_second(&self) -> u32 {
+        self.bits_per_second
+    }
+
     /// Takes effect with the next picture.
     pub fn set_bits_per_second(&mut self, bits_per_second: u32) {
         self.bits_per_second = bits_per_second;
