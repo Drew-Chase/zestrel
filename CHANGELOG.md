@@ -1,0 +1,38 @@
+# Changelog
+
+All notable changes to Zestrel are written down here.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-30
+
+The first release. It is an early version: sound, controllers, copying files, and the login screen and admin prompts of
+Windows don't work yet. There is no download for macOS.
+
+### Added
+
+- See and control another computer, with its live screen, mouse, keyboard and a choice of monitors.
+- Connect to computers with Windows, and to Linux computers whose desktop is Hyprland.
+- Connect from Windows and from Linux. On Linux, the other computer also gets shortcuts such as Super+2, until
+  Ctrl+Alt+Shift+K frees the keyboard.
+- Low-latency H.264 video, encoded and decoded on the graphics card through Vulkan. Only the parts of the screen that
+  changed are converted, and the quality adapts to the network. Only NVIDIA cards are tested so far.
+- Encrypted connections straight from one computer to the other, with no ports to open, and a relay for networks that
+  don't allow that.
+- Accounts with a live list of your computers.
+- Sign-in codes by email or from an authenticator app, for places you haven't signed in from in the last 90 days, and a
+  way to reset a forgotten password.
+- Friends, and a choice of which of your computers each of them may use.
+- A small window that always shows who is connected, and ends the session with one click.
+- Being reachable in the background: Zestrel starts when you sign in to the computer, and stays beside the clock when its
+  window closes. Both this and letting others connect can be turned off.
+- Installers for Windows as `setup.exe` and `.msi`, with a start menu shortcut and a service.
+- `installer.sh` for Linux, with a `.desktop` file and a systemd user service. It needs no admin rights.
+- Portable versions for Windows and Linux.
+- Automatic updates, which are only installed when their signature is right.
+
+[Unreleased]: https://github.com/Drew-Chase/zestrel/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/Drew-Chase/zestrel/releases/tag/v0.1.0
