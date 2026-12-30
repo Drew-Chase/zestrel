@@ -1,0 +1,117 @@
+name: Release
+
+# A tag such as v0.2.0 builds everything and publishes it. Started by hand, it only builds and tests.
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Check the version
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+      - if: github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: just check-release "$TAG"
+
+  tests:
+    name: Tests
+    needs: check
+    uses: ./.github/workflows/ci.yml
+
+  windows:
+    name: Windows
+    needs: check
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just,cargo-about@0.9.3
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "8.0.x"
+      - run: dotnet tool install --global wix --version 5.0.2
+      - name: Install NSIS
+        run: if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis --yes --no-progress }
+      - run: just package
+      - run: just test-installers
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          if-no-files-found: error
+          path: dist/*
+
+  linux:
+    name: Linux
+    needs: check
+    # The oldest one, because programs built here also run on everything newer.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just,cargo-about@0.9.3
+      - run: just linux-deps
+      - run: sudo apt-get install --yes --no-install-recommends desktop-file-utils
+      - run: just package
+      - run: just test-installers
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          if-no-files-found: error
+          path: dist/*
+
+  publish:
+    name: Publish
+    if: github.ref_type == 'tag'
+    needs: [tests, windows, linux]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - run: just sign
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+      - name: Create the release with an empty changelog
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          preview=()
+          if [[ "$TAG" == *-* ]]; then preview=(--prerelease); fi
+          gh release create "$TAG" dist/* --verify-tag --title "$TAG" --notes "" "${preview[@]}"
