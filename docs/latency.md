@@ -85,6 +85,10 @@ before that. It isn't in these numbers, and hasn't been measured:
 
 Nothing is encoded while the screen stands still.
 
+A whole session with host and viewer on that desktop, a development build without a session window: a terminal on a
+1920x1080 monitor at 60 Hz changed its color, and the time ran until the decoded video had it. 60 of 60 changes arrived
+with the right color, after 12 ms at p50 and 20 ms at p95. Showing the video would come on top.
+
 # A whole session, December 2026
 
 Two copies of the app on the same PC, a development build, sharing a 2560x1600 HDR screen at 60 fps. A window changes its

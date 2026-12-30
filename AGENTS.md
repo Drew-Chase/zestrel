@@ -68,9 +68,9 @@ Key facts:
   copies pictures through memory, Macs hand them to GPUI. NVIDIA's decoder reads its settings at submit, so they have
   to live until then.
 - **Status:** accounts, the live list, friends, and sessions with Windows hosts work. A Linux host behind a firewall was
-  reached from a second computer once the relay was there, and sent video. Untested: mouse and keyboard on Linux
-  hosts, several monitors, rotated monitors, autostart and tray on Linux, and viewing from macOS and Linux. Next: KDE
-  Plasma through the desktop portal, then X11. Decided but not built: a Windows service for the login screen and admin
+  reached from a second computer once the relay was there, and sent video. On Hyprland, mouse, keyboard, choosing a
+  monitor, tray and background were tried on the computer itself, not yet from another one. Untested: rotated monitors,
+  autostart on Linux, and viewing from macOS and Linux. Next: KDE Plasma through the desktop portal, then X11. Decided but not built: a Windows service for the login screen and admin
   prompts, sound, controllers, and file copying in both directions.
   The look is settled, see [docs/design.md](docs/design.md): follow it in the app and on the website.
   Undecided: code signing, the license, pricing.

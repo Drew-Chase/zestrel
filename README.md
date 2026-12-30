@@ -6,7 +6,7 @@ Every computer runs the same app, which can both host and connect. Sign in, and 
 Connections go straight from one computer to the other and are encrypted end to end, with no ports to open.
 
 > **Zestrel is in early development and has no installer yet.** Accounts, friends, and connecting to a Windows computer
-> work when you build it yourself. Linux computers running Hyprland can be connected to, but that is barely tested.
+> work when you build it yourself. Linux computers running Hyprland can be connected to, but that is new and little used.
 > Copying files, sound and controllers don't work yet.
 
 ## Planned
