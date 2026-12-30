@@ -11,13 +11,14 @@ use zestrel_protocol::{Device, SharedDevice};
 
 use crate::account::{Online, last_seen};
 use crate::controls::{
-    card, card_title, field, heading, lead, main_button, note, page, picture, problem, small_button,
+    card, card_title, field, heading, lead, note, page, problem, small_button, small_main_button,
 };
 use crate::indicator::said_of;
 use crate::shell::{Page, Shell};
 use crate::{assets, theme};
 
-const CARD_WIDTH: f32 = 330.;
+const CARD_WIDTH: f32 = 304.;
+const GAP: f32 = 12.;
 
 impl Shell {
     pub(crate) fn computers(
@@ -55,14 +56,13 @@ impl Shell {
             .collect();
         let is_short = devices.is_none_or(|devices| devices.len() < 3) && shared.is_empty();
         page()
-            .justify_between()
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .items_start()
-                    .gap(px(18.))
-                    .pt(px(if is_roomy { 36. } else { 12. }))
+                    .gap(px(8.))
+                    .pt(px(if is_roomy { 20. } else { 10. }))
                     .child(heading(title, is_roomy))
                     .child(lead(text, is_roomy))
                     .when(is_out_of_date, |top| {
@@ -74,10 +74,10 @@ impl Shell {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(16.))
-                    .child(cards_of(cards).when(is_short, |cards| cards.child(files_card(cx))))
+                    .gap(px(GAP))
+                    .child(cards_of(cards).when(is_short, |cards| cards.child(files_card(window, cx))))
                     .when(!shared_cards.is_empty(), |list| {
-                        list.child(card_title("Shared with you").mt(px(12.)))
+                        list.child(card_title("Shared with you").mt(px(8.)))
                             .child(cards_of(shared_cards))
                     }),
             )
@@ -110,7 +110,7 @@ impl Shell {
                 .child(note(system))
                 .into_any_element(),
         };
-        let actions = div().flex().flex_wrap().gap(px(8.));
+        let actions = div().flex().flex_wrap().gap(px(6.));
         let actions = if renaming.is_some() {
             actions
                 .child(
@@ -123,16 +123,16 @@ impl Shell {
             let removed = device.id;
             actions
                 .child(
-                    main_button(id("remove for good"), "Remove and sign out", false)
-                        .px(px(14.))
-                        .py(px(5.))
+                    small_main_button(id("remove for good"), "Remove and sign out")
                         .on_click(cx.listener(move |shell, _, _, cx| shell.remove(removed, cx)))
                         .test_support(),
                 )
                 .child(cancel(cx))
         } else {
             let (renamed, removed) = (device.clone(), device.id);
+            let may_connect = !is_this && is_reachable && device.accepts_sessions;
             actions
+                .children(may_connect.then(|| connect_button(device.id, &device.name, cx)))
                 .child(
                     small_button(id("rename"), "Rename")
                         .aria_label(format!("Rename {}", device.name))
@@ -172,24 +172,21 @@ impl Shell {
                         .test_support(),
                 )
         });
-        let may_connect = !is_this && is_reachable && device.accepts_sessions;
-        let connect = may_connect.then(|| connect_button(device.id, &device.name, cx));
         card()
             .flex_none()
             .w(px(CARD_WIDTH))
-            .gap(px(16.))
+            .gap(px(10.))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(14.))
+                    .gap(px(10.))
                     .child(tile(is_reachable))
                     .child(div().flex_1().min_w_0().child(name)),
             )
             .child(presence(online.is_connected, device.online, device.last_seen))
             .children(friends)
             .children(guest)
-            .children(connect)
             .child(actions)
     }
 }
@@ -198,8 +195,8 @@ fn cards_of<T: IntoElement>(cards: Vec<T>) -> Div {
     div()
         .flex()
         .flex_wrap()
-        .gap(px(16.))
-        .max_w(px(2. * CARD_WIDTH + 16.))
+        .gap(px(GAP))
+        .max_w(px(2. * CARD_WIDTH + GAP))
         .children(cards)
 }
 
@@ -210,12 +207,12 @@ fn shared_computer(online: &Online, device: &SharedDevice, cx: &mut Context<Shel
     card()
         .flex_none()
         .w(px(CARD_WIDTH))
-        .gap(px(16.))
+        .gap(px(10.))
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap(px(14.))
+                .gap(px(10.))
                 .child(tile(is_reachable))
                 .child(
                     div()
@@ -226,13 +223,13 @@ fn shared_computer(online: &Online, device: &SharedDevice, cx: &mut Context<Shel
                 ),
         )
         .child(presence(online.is_connected, device.online, device.last_seen))
-        .children(may_connect.then(|| connect_button(device.id, &device.name, cx)))
+        .children(may_connect.then(|| div().flex().child(connect_button(device.id, &device.name, cx))))
 }
 
 fn connect_button(device: Uuid, name: &str, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
     let id = ElementId::NamedInteger("connect".into(), device.as_u128() as u64);
     let name = name.to_owned();
-    main_button(id, "Connect", false)
+    small_main_button(id, "Connect")
         .aria_label(format!("Connect to {name}"))
         .on_click(cx.listener(move |shell, _, _, cx| shell.connect(device, name.clone(), cx)))
         .test_support()
@@ -244,8 +241,8 @@ fn tile(is_reachable: bool) -> Div {
         .flex_none()
         .items_center()
         .justify_center()
-        .size(px(52.))
-        .rounded(px(18.))
+        .size(px(40.))
+        .rounded(px(12.))
         .map(|tile| match is_reachable {
             true => tile.bg(theme::sunrise()),
             false => tile.bg(rgba(0xffffff1f)),
@@ -253,8 +250,8 @@ fn tile(is_reachable: bool) -> Div {
         .child(
             svg()
                 .path(assets::COMPUTER_ICON)
-                .size(px(26.))
-                .text_color(if is_reachable { theme::night() } else { theme::haze() }),
+                .size(px(20.))
+                .text_color(if is_reachable { theme::chalk() } else { theme::haze() }),
         )
 }
 
@@ -267,30 +264,40 @@ fn presence(is_connected: bool, is_online: bool, last_seen_at: i64) -> Div {
     div()
         .flex()
         .items_center()
-        .gap(px(8.))
+        .gap(px(7.))
+        .text_size(px(13.))
+        .line_height(px(18.))
         .text_color(theme::haze())
-        .child(div().size(px(9.)).rounded_full().bg(match is_connected && is_online {
+        .child(div().size(px(7.)).rounded_full().bg(match is_connected && is_online {
             true => rgb(0x5cf2a5),
             false => rgb(0x77759a),
         }))
         .child(text)
 }
 
-fn files_card(cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+fn files_card(window: &Window, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
     card()
         .id("open files")
         .role(Role::Button)
         .aria_label("Copy files")
         .tab_index(0)
         .flex_none()
+        .flex_row()
+        .items_center()
+        .gap(px(14.))
         .w(px(CARD_WIDTH))
         .cursor_pointer()
         .hover(|card| card.border_color(rgba(0xffffff66)))
         .focus_visible(|card| card.border_color(theme::chalk()))
         .on_click(cx.listener(|shell, _, _, cx| shell.open(Page::Files, cx)))
-        .child(picture(assets::EXCHANGE, false).mb(px(8.)))
-        .child(card_title("Copy files"))
-        .child(note("Send them over, or fetch them back"))
+        .child(assets::EXCHANGE.show(112., window).flex_none())
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(card_title("Copy files"))
+                .child(note("Send them over, or fetch them back")),
+        )
         .test_support()
 }
 

@@ -88,6 +88,7 @@ impl Global for Main {}
 /// Prepares everything that goes on without a window.
 pub fn start(#[cfg(not(target_os = "macos"))] claim: background::Claim, cx: &mut App) {
     cx.set_quit_mode(QuitMode::Explicit);
+    assets::WING.prepare(cx);
     let shell = cx.new(|cx| {
         Shell::new(
             #[cfg(not(target_os = "macos"))]
@@ -249,33 +250,31 @@ impl Shell {
             .flex_col()
             .items_center()
             .justify_center()
-            .gap(px(5.))
-            .size(px(72.))
-            .rounded(px(22.))
-            .border_2()
+            .gap(px(3.))
+            .w(px(68.))
+            .h(px(52.))
+            .rounded(px(12.))
+            .border_1()
             .border_color(transparent_black())
             .focus_visible(|button| button.border_color(theme::chalk()))
-            .text_size(px(12.))
+            .text_size(px(11.))
+            .line_height(px(14.))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme::haze())
             .map(|button| match is_open {
-                true => button.bg(theme::sunrise()).text_color(theme::night()),
+                true => button.bg(theme::sunrise()).text_color(theme::chalk()),
                 false => button.hover(|button| button.bg(rgba(0xffffff1a)).text_color(theme::chalk())),
             })
             .on_click(cx.listener(move |shell, _, _, cx| shell.open(page, cx)))
-            .child(svg().path(page.icon()).size(px(24.)).text_color(if is_open {
-                theme::night()
-            } else {
-                theme::chalk()
-            }))
+            .child(svg().path(page.icon()).size(px(20.)).text_color(theme::chalk()))
             .child(page.label())
             .when((has_news || has_update) && !is_open, |button| {
                 button.child(
                     div()
                         .absolute()
-                        .top(px(8.))
+                        .top(px(6.))
                         .right(px(16.))
-                        .size(px(11.))
+                        .size(px(8.))
                         .rounded_full()
                         .bg(theme::ember()),
                 )
@@ -290,9 +289,9 @@ impl Shell {
             .flex()
             .flex_col()
             .flex_none()
-            .gap(px(6.))
-            .p(px(8.))
-            .rounded(px(30.))
+            .gap(px(4.))
+            .p(px(5.))
+            .rounded(px(17.))
             .border_1()
             .border_color(theme::outline())
             .bg(theme::card())
@@ -307,7 +306,7 @@ impl Shell {
         match self.page {
             Page::Computers => self.computers(is_roomy, window, cx).into_any_element(),
             Page::Friends => self.friends(is_roomy, window, cx).into_any_element(),
-            Page::Files => self.files(is_roomy).into_any_element(),
+            Page::Files => self.files(is_roomy, window).into_any_element(),
             Page::Settings => self.settings_page(is_roomy, cx).into_any_element(),
         }
     }
@@ -326,11 +325,11 @@ impl Render for Shell {
         let picture = match self.page {
             Page::Files => None,
             Page::Computers | Page::Friends | Page::Settings => Some(
-                img(assets::WING)
+                assets::WING
+                    .show(wing, window)
                     .absolute()
                     .top(px(if self.page == Page::Settings { 90. } else { -20. }))
-                    .left(px(wing_left))
-                    .size(px(wing)),
+                    .left(px(wing_left)),
             ),
         };
         let title_bar = (!self.has_system_frame).then(|| self.title_bar(window, cx).into_any_element());
@@ -356,9 +355,9 @@ impl Render for Shell {
                 .flex()
                 .flex_1()
                 .min_h_0()
-                .gap(px(28.))
-                .p(px(14.))
-                .when(!self.has_system_frame, |content| content.pt(px(4.)))
+                .gap(px(22.))
+                .p(px(10.))
+                .when(!self.has_system_frame, |content| content.pt(px(2.)))
                 .child(self.page_bar(cx))
                 .child(
                     div()
@@ -379,8 +378,8 @@ impl Render for Shell {
             .overflow_hidden()
             .bg(theme::night())
             .font_family(theme::TEXT)
-            .text_size(px(15.))
-            .line_height(px(22.))
+            .text_size(px(14.))
+            .line_height(px(20.))
             .text_color(theme::chalk())
             .child(
                 img(assets::GLOW)

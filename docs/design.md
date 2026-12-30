@@ -26,7 +26,8 @@ These steps are for gradients and pictures only, never colors of their own.
 | Chalk | `#F4F4FF` | Text |
 | Haze | `#C6C5DD` | Text that matters less |
 
-Text on Ember is Night (6.7:1, white would only reach 2.9:1). Text on Volt is white (4.9:1).
+Text on Ember is Night (6.7:1, white would only reach 2.9:1). Text on Volt is white (4.9:1). What is selected has Chalk text on a
+deeper gradient, `#C93A16` → `#BE2472` (at least 4.6:1), because no text reads well on the bright one.
 
 ## Type
 
@@ -36,11 +37,14 @@ else, regular and semibold. Both are under the SIL Open Font License.
 ## Shapes and pictures
 
 - The glow fills the window behind everything. Text sits on it directly or on a dark see-through card.
-- Cards have 26 px corners, buttons are pills.
+- Compact: borders are 1 px, buttons 28 or 36 px high, text fields 36 px. In the app, cards have 16 px corners and 14 px
+  padding, and text is 14 px, or 13 px where it matters less. On the website, both are a little larger.
+- Buttons are pills. Things that belong together stay in one row.
 - Windows on Hyprland have no minimize, maximize or close button. People there use the keyboard for that.
 - An empty screen gets a large picture and one line that says what will be there.
 - Every picture is drawn by `website/scripts/artwork.js`. Change it and run `just artwork`, which writes them for the app,
-  the website and the emails.
+  the website and the emails. The app gets each one in several sizes, because GPUI skips pixels when it shrinks a picture a
+  lot, which makes edges jagged. Show them with `Picture::show`, never with `img` alone.
 
 ## Emails
 

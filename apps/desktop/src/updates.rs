@@ -157,8 +157,8 @@ impl Shell {
             .flex_none()
             .flex_row()
             .items_center()
-            .gap(px(20.))
-            .max_w(px(580.))
+            .gap(px(16.))
+            .max_w(px(540.))
             .child(
                 div()
                     .flex_1()

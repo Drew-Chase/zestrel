@@ -37,12 +37,12 @@ pub fn outline() -> Rgba {
     rgba(0xffffff1f)
 }
 
-/// Ember turning into the pink on its way to Volt. For what is selected or on.
+/// Ember turning into the pink on its way to Volt, both deep enough for [`chalk`] text. For what is selected or on.
 pub fn sunrise() -> Background {
     linear_gradient(
         135.,
-        linear_color_stop(ember(), 0.),
-        linear_color_stop(rgb(0xfe3f80), 1.),
+        linear_color_stop(rgb(0xc93a16), 0.),
+        linear_color_stop(rgb(0xbe2472), 1.),
     )
 }
 

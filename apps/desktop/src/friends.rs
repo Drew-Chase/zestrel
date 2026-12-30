@@ -9,11 +9,11 @@ use uuid::Uuid;
 use zestrel_protocol::{Friend, FriendRequest};
 
 use crate::account::Online;
-use crate::controls::{card, field, heading, lead, main_button, note, page, problem, small_button};
+use crate::controls::{card, field, heading, lead, main_button, note, page, problem, small_button, small_main_button};
 use crate::shell::Shell;
 use crate::theme;
 
-const WIDTH: f32 = 580.;
+const WIDTH: f32 = 540.;
 
 impl Shell {
     pub(crate) fn friends(&self, is_roomy: bool, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -30,7 +30,7 @@ impl Shell {
             div()
                 .flex()
                 .items_center()
-                .gap(px(12.))
+                .gap(px(6.))
                 .w_full()
                 .max_w(px(WIDTH))
                 .child(div().flex_1().min_w_0().child(email))
@@ -51,8 +51,8 @@ impl Shell {
         let sent = overview.into_iter().flat_map(|overview| &overview.sent);
         let sent: Vec<_> = sent.map(|request| sent_card(request, cx)).collect();
         page()
-            .gap(px(18.))
-            .pt(px(if is_roomy { 36. } else { 12. }))
+            .gap(px(12.))
+            .pt(px(if is_roomy { 20. } else { 10. }))
             .child(heading("Share with friends", is_roomy))
             .child(lead(
                 "Pick which of your computers each friend may use. They see nothing until you do.",
@@ -80,14 +80,12 @@ fn row(email: &str, text: &'static str, buttons: Div) -> Div {
                     .child(
                         // In full, because it is all there is to tell who this is.
                         div()
-                            .text_size(px(17.))
-                            .line_height(px(24.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(email.to_owned()),
                     )
                     .child(note(text)),
             )
-            .child(buttons.flex().flex_none().gap(px(8.))),
+            .child(buttons.flex().flex_none().gap(px(6.))),
     )
 }
 
@@ -95,9 +93,7 @@ fn received_card(request: &FriendRequest, cx: &mut Context<Shell>) -> impl IntoE
     let id = request.id;
     let buttons = div()
         .child(
-            main_button(named("accept", id), "Accept", false)
-                .px(px(14.))
-                .py(px(5.))
+            small_main_button(named("accept", id), "Accept")
                 .on_click(cx.listener(move |shell, _, _, cx| shell.accept(id, cx)))
                 .test_support(),
         )
@@ -122,9 +118,7 @@ fn friend_card(online: &Online, friend: &Friend, cx: &mut Context<Shell>) -> imp
     let buttons = match online.removing == Some(id) {
         true => div()
             .child(
-                main_button(named("unfriend for good", id), "Remove friend", false)
-                    .px(px(14.))
-                    .py(px(5.))
+                small_main_button(named("unfriend for good", id), "Remove friend")
                     .on_click(cx.listener(move |shell, _, _, cx| shell.unfriend(id, cx)))
                     .test_support(),
             )
@@ -152,13 +146,15 @@ fn friend_card(online: &Online, friend: &Friend, cx: &mut Context<Shell>) -> imp
             .tab_index(0)
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(px(6.))
             .min_w_0()
             .max_w_full()
-            .px(px(14.))
-            .py(px(5.))
+            .px(px(11.))
+            .py(px(3.))
             .rounded_full()
-            .border_2()
+            .border_1()
+            .text_size(px(13.))
+            .line_height(px(18.))
             .cursor_pointer()
             .map(|pill| match is_shared {
                 true => pill.border_color(theme::volt()).bg(theme::volt()),
@@ -170,7 +166,7 @@ fn friend_card(online: &Online, friend: &Friend, cx: &mut Context<Shell>) -> imp
             .child(
                 div()
                     .flex_none()
-                    .size(px(9.))
+                    .size(px(7.))
                     .rounded_full()
                     .map(|dot| match is_shared {
                         true => dot.bg(theme::chalk()),
@@ -183,10 +179,10 @@ fn friend_card(online: &Online, friend: &Friend, cx: &mut Context<Shell>) -> imp
     let shares = div()
         .flex()
         .flex_wrap()
-        .gap(px(8.))
+        .gap(px(6.))
         .children(shares.collect::<Vec<_>>());
     row(&friend.email, "May use the computers you switch on:", buttons)
-        .gap(px(14.))
+        .gap(px(10.))
         .child(shares)
 }
 

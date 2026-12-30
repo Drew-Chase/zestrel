@@ -12,7 +12,7 @@ use crate::controls::small_button;
 use crate::shell::Shell;
 use crate::theme;
 
-const SIZE: Size<Pixels> = size(px(400.), px(76.));
+const SIZE: Size<Pixels> = size(px(350.), px(58.));
 /// To the corner of the screen.
 const DISTANCE: Pixels = px(16.);
 
@@ -169,11 +169,11 @@ impl Render for Indicator {
             .min_w_0()
             .h_full()
             .items_center()
-            .gap(px(14.))
-            .pl(px(18.))
+            .gap(px(10.))
+            .pl(px(14.))
             // It may lie on something that matters.
             .window_control_area(WindowControlArea::Drag)
-            .child(div().flex_none().size(px(10.)).rounded_full().bg(rgb(0x5cf2a5)))
+            .child(div().flex_none().size(px(8.)).rounded_full().bg(rgb(0x5cf2a5)))
             .child(
                 div()
                     .flex_1()
@@ -181,8 +181,8 @@ impl Render for Indicator {
                     .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(title))
                     .child(
                         div()
-                            .text_size(px(13.))
-                            .line_height(px(18.))
+                            .text_size(px(12.))
+                            .line_height(px(16.))
                             .text_color(theme::haze())
                             .truncate()
                             .child(owner),
@@ -193,14 +193,14 @@ impl Render for Indicator {
             .flex()
             .size_full()
             .items_center()
-            .gap(px(12.))
-            .pr(px(16.))
+            .gap(px(10.))
+            .pr(px(12.))
             .bg(theme::night())
             .font_family(theme::TEXT)
-            .text_size(px(15.))
-            .line_height(px(21.))
+            .text_size(px(14.))
+            .line_height(px(19.))
             .text_color(theme::chalk())
-            .child(div().flex_none().w(px(6.)).h_full().bg(theme::sunrise()))
+            .child(div().flex_none().w(px(4.)).h_full().bg(theme::sunrise()))
             .child(words)
             .child(disconnect)
     }

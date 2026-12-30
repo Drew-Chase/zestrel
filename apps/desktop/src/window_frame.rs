@@ -11,7 +11,7 @@ use zestrel_brand::{MAKER, NAME};
 use crate::shell::Shell;
 use crate::theme;
 
-pub const HEIGHT: f32 = 44.;
+pub const HEIGHT: f32 = 38.;
 const TRAFFIC_LIGHTS_WIDTH: f32 = 72.;
 
 /// A window that draws its own title bar.
@@ -52,13 +52,13 @@ pub fn title_bar<T: Framed>(handle: Div, content: Div, window: &mut Window, cx: 
 impl Shell {
     pub(crate) fn title_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let name = div()
-            .pl(px(22.))
+            .pl(px(18.))
             .font_family(theme::DISPLAY)
             .font_weight(gpui_kit::FontWeight::BOLD)
             .text_size(px(13.))
             .child(NAME);
         let maker = div().text_size(px(12.)).text_color(theme::haze()).child(MAKER);
-        title_bar(div().gap(px(10.)).child(name).child(maker), div(), window, cx)
+        title_bar(div().gap(px(8.)).child(name).child(maker), div(), window, cx)
     }
 }
 
@@ -100,11 +100,11 @@ fn button(label: &'static str, icon: SharedString, area: WindowControlArea) -> g
         .flex()
         .items_center()
         .justify_center()
-        .w(px(46.))
+        .w(px(44.))
         .h_full()
         .hover(move |button| button.bg(hovered))
         .window_control_area(area)
-        .child(svg().path(icon).size(px(13.)).text_color(theme::chalk()))
+        .child(svg().path(icon).size(px(12.)).text_color(theme::chalk()))
 }
 
 /// Windows moves the window itself. The other systems have to be told.

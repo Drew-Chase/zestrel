@@ -491,7 +491,7 @@ impl SessionWindow {
                 .child(format!("{} ms{way}", time.as_millis()))
         });
         let name = div()
-            .pl(px(22.))
+            .pl(px(18.))
             .min_w_0()
             .truncate()
             .font_weight(gpui_kit::FontWeight::BOLD)
@@ -506,7 +506,7 @@ impl SessionWindow {
                 let id = monitor.id.clone();
                 bar_button(("monitor", index), format!("Screen {}", index + 1))
                     .when(monitor.id == self.shown, |button| {
-                        button.bg(theme::sunrise()).text_color(theme::night())
+                        button.bg(theme::sunrise()).text_color(theme::chalk())
                     })
                     .on_click(cx.listener(move |this, _, window, cx| this.choose(id.clone(), window, cx)))
                     .test_support()
@@ -520,8 +520,8 @@ impl SessionWindow {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(8.))
-            .px(px(12.))
+            .gap(px(6.))
+            .px(px(10.))
             .children(monitors)
             .when(self.is_live() && self.takes_attention, |controls| {
                 controls.child(
@@ -642,7 +642,7 @@ impl SessionWindow {
             .flex_col()
             .items_center()
             .justify_center()
-            .gap(px(18.))
+            .gap(px(12.))
             .p(px(24.))
             .text_center()
             .child(heading(title, false))
@@ -659,7 +659,7 @@ impl SessionWindow {
 }
 
 fn bar_button(id: impl Into<gpui_kit::ElementId>, text: impl Into<SharedString>) -> gpui_kit::Stateful<Div> {
-    small_button(id, text).px(px(12.)).py(px(1.)).text_size(px(13.))
+    small_button(id, text).px(px(10.)).py(px(2.)).text_size(px(12.)).line_height(px(16.))
 }
 
 /// Turns a place in the window into one on the monitor, from 0 to 65535. Places beside the video count as its edge.
@@ -753,8 +753,8 @@ impl Render for SessionWindow {
             .size_full()
             .bg(theme::night())
             .font_family(theme::TEXT)
-            .text_size(px(15.))
-            .line_height(px(22.))
+            .text_size(px(14.))
+            .line_height(px(20.))
             .text_color(theme::chalk())
             .children(bar)
             .child(content)

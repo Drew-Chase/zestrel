@@ -271,9 +271,9 @@ impl Render for SignIn {
             });
         card()
             .flex_none()
-            .w(px(420.))
-            .p(px(28.))
-            .gap(px(16.))
+            .w(px(380.))
+            .p(px(22.))
+            .gap(px(14.))
             .child(div().child(heading(title, false)).child(note(text)))
             .when(!has_code, |card| {
                 let input = field(

@@ -184,7 +184,7 @@ impl SecurityCard {
         div()
             .flex()
             .items_center()
-            .gap(px(10.))
+            .gap(px(8.))
             .child(
                 main_button("continue", action, self.is_busy)
                     .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)))
@@ -241,12 +241,12 @@ impl SecurityCard {
         div()
             .flex()
             .flex_col()
-            .gap(px(16.))
+            .gap(px(12.))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(20.))
+                    .gap(px(12.))
                     .child(
                         div()
                             .flex_1()
@@ -277,7 +277,7 @@ fn ip_row(ip: &AuthorizedIp, now: i64, cx: &mut Context<SecurityCard>) -> Div {
     div()
         .flex()
         .items_center()
-        .gap(px(20.))
+        .gap(px(12.))
         .child(
             div()
                 .flex_1()
@@ -317,26 +317,26 @@ impl Render for SecurityCard {
             Stage::Start => div()
                 .child(card_title("Use an authenticator app"))
                 .child(note("It replaces the codes by email. Enter your password to begin."))
-                .child(div().h(px(16.)))
+                .child(div().h(px(12.)))
                 .child(self.password_field(window, cx))
-                .child(self.buttons("Continue", cx).mt(px(16.))),
+                .child(self.buttons("Continue", cx).mt(px(12.))),
             Stage::Scan { secret, picture } => {
                 let spaced: Vec<_> = secret.as_bytes().chunks(4).map(String::from_utf8_lossy).collect();
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(16.))
+                    .gap(px(12.))
                     .child(
                         div()
                             .child(card_title("Scan this with your app"))
                             .child(note("Then enter the code it shows.")),
                     )
-                    .child(img(picture.clone()).size(px(200.)).rounded(px(18.)))
+                    .child(img(picture.clone()).size(px(200.)).rounded(px(12.)))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(20.))
+                            .gap(px(12.))
                             .child(
                                 div()
                                     .flex_1()
@@ -352,7 +352,7 @@ impl Render for SecurityCard {
             Stage::Save(codes) => div()
                 .flex()
                 .flex_col()
-                .gap(px(16.))
+                .gap(px(12.))
                 .child(div().child(card_title("Save your recovery codes")).child(note(
                     "Without your phone, they're the only way in from a new place. Each works once, and you won't \
                      see them again.",
@@ -370,7 +370,7 @@ impl Render for SecurityCard {
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(10.))
+                        .gap(px(8.))
                         .child(self.copy_button(codes.join("\n"), cx))
                         .child(
                             small_button("saved", "I saved them")
@@ -384,7 +384,7 @@ impl Render for SecurityCard {
             Stage::TurnOff => div()
                 .flex()
                 .flex_col()
-                .gap(px(16.))
+                .gap(px(12.))
                 .child(div().child(card_title("Turn off the authenticator app")).child(note(
                     "New places will need a code by email again. Enter a code from the app, or a recovery code.",
                 )))
@@ -394,8 +394,8 @@ impl Render for SecurityCard {
         };
         card()
             .flex_none()
-            .max_w(px(580.))
-            .gap(px(16.))
+            .max_w(px(540.))
+            .gap(px(12.))
             .child(content)
             .children(self.problem.clone().map(problem))
     }

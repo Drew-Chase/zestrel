@@ -1,6 +1,6 @@
 use gpui_kit::{
     AppContext, Context, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
-    StatefulInteractiveElement, Styled, TestSupportExt, Toggled, div, img, prelude::FluentBuilder, px, rgba,
+    StatefulInteractiveElement, Styled, TestSupportExt, Toggled, Window, div, prelude::FluentBuilder, px, rgba,
 };
 use zestrel_brand::NAME;
 
@@ -21,18 +21,17 @@ const CANT_HOST: &str = "So far this works on Hyprland, with a graphics card tha
 const CANT_HOST: &str = "It has no graphics card that encodes video";
 
 impl Shell {
-    pub(crate) fn files(&self, is_roomy: bool) -> impl IntoElement + use<> {
-        let height = if is_roomy { 330. } else { 230. };
+    pub(crate) fn files(&self, is_roomy: bool, window: &Window) -> impl IntoElement + use<> {
+        let width = if is_roomy { 400. } else { 300. };
         page()
             .items_center()
             .justify_center()
-            .gap(px(22.))
+            .gap(px(14.))
             .text_center()
-            .child(img(assets::EXCHANGE).h(px(height)).w(px(height * 900. / 560.)))
+            .child(assets::EXCHANGE.show(width, window))
             .child(heading("Drop it here,\nopen it there", is_roomy))
             .child(lead(
-                "You'll copy files and folders in both directions, even while you're connected. This part comes after \
-                 remote sessions.",
+                "Soon you'll copy files and folders in both directions, even while you're connected.",
                 is_roomy,
             ))
     }
@@ -48,8 +47,8 @@ impl Shell {
                 .flex_none()
                 .flex_row()
                 .items_center()
-                .gap(px(20.))
-                .max_w(px(580.))
+                .gap(px(16.))
+                .max_w(px(540.))
                 .child(
                     div()
                         .flex_1()
@@ -75,9 +74,9 @@ impl Shell {
         #[cfg(target_os = "macos")]
         let update_first = false;
         page()
-            .gap(px(24.))
-            .pt(px(if is_roomy { 36. } else { 12. }))
-            .child(heading("Settings", is_roomy))
+            .gap(px(8.))
+            .pt(px(if is_roomy { 20. } else { 10. }))
+            .child(heading("Settings", is_roomy).mb(px(6.)))
             .when(update_first, |page| page.child(self.about(cx)))
             .children(account)
             .children(fields.map(|fields| fields.security.clone()))
@@ -85,7 +84,7 @@ impl Shell {
                 page.child(
                     card()
                         .flex_none()
-                        .max_w(px(580.))
+                        .max_w(px(540.))
                         .child(card_title("Others can't connect to this computer"))
                         .child(note(CANT_HOST)),
                 )
@@ -164,7 +163,7 @@ impl Shell {
     fn about(&self, _: &mut Context<Self>) -> impl IntoElement + use<> {
         card()
             .flex_none()
-            .max_w(px(580.))
+            .max_w(px(540.))
             .child(card_title(format!("{NAME} {}", env!("CARGO_PKG_VERSION"))))
             .child(note(format!("{}, in early development", zestrel_brand::MAKER)))
     }
@@ -199,25 +198,25 @@ fn switch(
         .flex()
         .flex_none()
         .items_center()
-        .w(px(56.))
-        .h(px(32.))
-        .p(px(3.))
+        .w(px(40.))
+        .h(px(22.))
+        .p(px(2.))
         .rounded_full()
-        .border_2()
+        .border_1()
         .border_color(theme::outline())
         .bg(rgba(0xffffff1f))
         .cursor_pointer()
         .when(is_on, |toggle| toggle.justify_end().bg(theme::volt()))
         .focus_visible(|toggle| toggle.border_color(theme::chalk()))
         .on_click(cx.listener(move |shell, _, _, cx| shell.change_settings(change, cx)))
-        .child(div().size(px(22.)).rounded_full().bg(theme::chalk()))
+        .child(div().size(px(16.)).rounded_full().bg(theme::chalk()))
         .test_support();
     card()
         .flex_none()
         .flex_row()
         .items_center()
-        .gap(px(20.))
-        .max_w(px(580.))
+        .gap(px(16.))
+        .max_w(px(540.))
         .child(div().flex_1().min_w_0().child(card_title(title)).child(note(text)))
         .child(toggle)
 }

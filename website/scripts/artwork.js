@@ -147,8 +147,16 @@ const wings = await picture(wing()).webp({quality: 88, alphaQuality: 95}).toBuff
 const sky = await (await grain(picture(glow(1920, 1080)))).webp({quality: 94}).toBuffer();
 const screen = await picture(computer()).webp({quality: 90}).toBuffer();
 const files = await picture(exchange()).webp({quality: 90}).toBuffer();
-for (const folder of [APP, SITE]) {
-  for (const [name, data] of [["wing", wings], ["glow", sky], ["exchange", files], ["computer", screen]]) await writeFile(`${folder}/${name}.webp`, data);
+for (const [name, data] of [["wing", wings], ["glow", sky], ["exchange", files], ["computer", screen]]) await writeFile(`${SITE}/${name}.webp`, data);
+await writeFile(`${APP}/glow.webp`, sky);
+// The app's graphics library skips pixels when it shrinks a picture a lot, which makes edges jagged. So the app gets
+// several sizes and picks the closest. The same widths are in apps/desktop/src/assets.rs.
+const SIZES = {wing: [425, 600, 850, 1200], exchange: [84, 119, 169, 239, 338, 477, 675, 955]};
+for (const [name, drawn] of [["wing", wing()], ["exchange", exchange()]]) {
+  for (const width of SIZES[name]) {
+    const small = await picture(drawn).resize(width).webp({quality: 92, alphaQuality: 100}).toBuffer();
+    await writeFile(`${APP}/${name}-${width}.webp`, small);
+  }
 }
 // For the corner of the screen where Windows shows running programs.
 await writeFile(`${APP}/icon.png`, await sharp("public/icon.svg", {density: 288}).resize(64).png().toBuffer());
