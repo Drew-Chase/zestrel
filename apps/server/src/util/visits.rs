@@ -41,10 +41,14 @@ pub async fn host(pool: &MySqlPool, device: Uuid) -> Result<(Uuid, Vec<u8>)> {
 /// Lets a computer use the relay.
 pub async fn relay_pass(pool: &MySqlPool, relay: &RelaySettings, device: Uuid) -> Result<RelayPass> {
 	let (_, key) = host(pool, device).await?;
-	Ok(RelayPass {
+	Ok(relay_pass_for(relay, &key))
+}
+
+pub fn relay_pass_for(relay: &RelaySettings, key: &[u8]) -> RelayPass {
+	RelayPass {
 		url: relay.url.clone(),
-		token: relay.passes.issue(&key),
-	})
+		token: relay.passes.issue(key),
+	}
 }
 
 /// The same for computers that don't exist, so nobody can find out about others'.

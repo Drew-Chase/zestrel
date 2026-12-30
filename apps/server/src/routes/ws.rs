@@ -16,9 +16,9 @@ use zestrel_protocol::{ClientMessage, Hosting, MAX_ADDRESSES, MAX_VISITORS, Serv
 
 use crate::util::config::RelaySettings;
 use crate::util::limits::client_address;
-use crate::util::presence::{Event, Online, Presence};
-use crate::util::session::SignedIn;
-use crate::util::{devices, friends, visits};
+use crate::util::presence::{Event, Online, Part, Presence};
+use crate::util::session::{SignedIn, SystemHost};
+use crate::util::{devices, friends, hosts, visits};
 
 const PING_EVERY: Duration = Duration::from_secs(20);
 /// A computer that lost its network doesn't say goodbye.
@@ -37,13 +37,46 @@ async fn connect(
 	presence: web::Data<Presence>,
 	relay: web::Data<RelaySettings>,
 ) -> actix_web::Result<HttpResponse> {
+	open(signed_in, None, req, stream, (pool, presence, relay)).await
+}
+
+/// GET /host/ws: the same for the system host of a computer, which only hears about sessions.
+#[get("/host/ws")]
+async fn connect_host(
+	host: SystemHost,
+	req: HttpRequest,
+	stream: web::Payload,
+	pool: web::Data<MySqlPool>,
+	presence: web::Data<Presence>,
+	relay: web::Data<RelaySettings>,
+) -> actix_web::Result<HttpResponse> {
+	open(host.computer, Some(host.token), req, stream, (pool, presence, relay)).await
+}
+
+type Shared = (web::Data<MySqlPool>, web::Data<Presence>, web::Data<RelaySettings>);
+
+/// `host_token` is only there for a system host.
+async fn open(
+	signed_in: SignedIn,
+	host_token: Option<String>,
+	req: HttpRequest,
+	stream: web::Payload,
+	(pool, presence, relay): Shared,
+) -> actix_web::Result<HttpResponse> {
 	let address = client_address(&req);
 	let (response, session, messages) = actix_ws::handle(&req, stream)?;
 	devices::seen(&pool, signed_in.device_id, address).await?;
 	actix_web::rt::spawn(async move {
-		let (online, events) = presence.connect(signed_in.user_id, signed_in.device_id);
+		let (online, events) = presence.connect(
+			signed_in.user_id,
+			signed_in.device_id,
+			match host_token {
+				Some(_) => Part::SystemHost,
+				None => Part::App,
+			},
+		);
 		let reason = serve(
-			&signed_in,
+			(&signed_in, host_token.as_deref()),
 			session.clone(),
 			messages,
 			(&online, events),
@@ -63,7 +96,7 @@ async fn connect(
 }
 
 async fn serve(
-	signed_in: &SignedIn,
+	(signed_in, host_token): (&SignedIn, Option<&str>),
 	mut session: actix_ws::Session,
 	messages: MessageStream,
 	(online, mut events): (&Online, UnboundedReceiver<Event>),
@@ -86,6 +119,7 @@ async fn serve(
 				let mut event = Some(event?);
 				// Several changes at once need only one new list.
 				let mut has_changed = false;
+				let mut is_in_doubt = false;
 				while let Some(next) = event {
 					match next {
 						Event::Changed => has_changed = true,
@@ -94,14 +128,31 @@ async fn serve(
 							send(&mut session, &ServerMessage::SignedOut).await?;
 							return Some(CloseCode::Normal.into());
 						}
+						Event::HostChanged => is_in_doubt = true,
 						Event::Visitor(visitor) => send(&mut session, &ServerMessage::Visitor(visitor)).await?,
 					}
 					event = events.try_recv().ok();
+				}
+				if is_in_doubt && let Some(token) = host_token {
+					match hosts::is_current(pool, token).await {
+						Ok(true) => {}
+						Ok(false) => {
+							send(&mut session, &ServerMessage::SignedOut).await?;
+							return Some(CloseCode::Normal.into());
+						}
+						Err(e) => {
+							error!("a host could not be checked: {e}");
+							return Some(CloseCode::Error.into());
+						}
+					}
 				}
 				if !has_changed {
 					continue;
 				}
 				dismiss(&mut session, pool, signed_in, &visitors).await?;
+				if host_token.is_some() {
+					continue;
+				}
 				match friends::overview(pool, presence, signed_in).await {
 					// Friends' changes are announced even when they show nothing new here.
 					Ok(overview) if last_sent.as_ref() == Some(&overview) => {}
@@ -120,7 +171,10 @@ async fn serve(
 				}
 			}
 			_ = new_pass.tick() => {
-				let pass = visits::relay_pass(pool, relay, signed_in.device_id).await.ok()?;
+				let pass = match host_token {
+					None => visits::relay_pass(pool, relay, signed_in.device_id).await.ok()?,
+					Some(_) => visits::relay_pass_for(relay, &hosts::key(pool, signed_in.device_id).await.ok()??),
+				};
 				send(&mut session, &ServerMessage::Relay(pass)).await?;
 			}
 			message = messages.next() => {
@@ -191,5 +245,5 @@ fn is_sensible(hosting: &Hosting) -> bool {
 }
 
 pub fn configure(cfg: &mut web::ServiceConfig) {
-	cfg.service(connect);
+	cfg.service(connect).service(connect_host);
 }

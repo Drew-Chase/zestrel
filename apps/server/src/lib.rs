@@ -8,6 +8,7 @@ use tracing::*;
 
 use util::config::RelaySettings;
 use util::device_key::Challenges;
+use util::hosts::Tickets;
 use util::http_error::Error;
 use util::mail::Mailer;
 use util::presence::Presence;
@@ -25,6 +26,7 @@ struct Services {
 	mailer: Mailer,
 	challenges: Challenges,
 	presence: Presence,
+	tickets: Tickets,
 	relay: RelaySettings,
 }
 
@@ -35,6 +37,7 @@ impl Services {
 			mailer,
 			challenges: Challenges::new(),
 			presence: Presence::default(),
+			tickets: Tickets::default(),
 			relay,
 		}
 	}
@@ -45,6 +48,7 @@ impl Services {
 			.app_data(web::Data::new(self.mailer.clone()))
 			.app_data(web::Data::new(self.challenges.clone()))
 			.app_data(web::Data::new(self.presence.clone()))
+			.app_data(web::Data::new(self.tickets.clone()))
 			.app_data(web::Data::new(self.relay.clone()))
 			.app_data(
 				web::PathConfig::default()

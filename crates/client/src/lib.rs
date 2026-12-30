@@ -11,9 +11,9 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use uuid::Uuid;
 use zestrel_protocol::{
-    Challenge, CodeNeeded, CodeSent, ConfirmAuthenticator, DeviceProof, Failure, Forgot, Invite, Login, LoginCode,
-    NewAuthenticator, RecoveryCodes, Register, RemoveAuthenticator, Rename, Reset, Route, SecondStep, Security,
-    Session, StartAuthenticator, System, Verify, proof_message,
+    Challenge, CodeNeeded, CodeSent, ConfirmAuthenticator, DeviceProof, Failure, Forgot, HostTicket, Invite, Login,
+    LoginCode, NewAuthenticator, NewHost, RecoveryCodes, Register, RemoveAuthenticator, Rename, Reset, Route,
+    SecondStep, Security, Session, StartAuthenticator, System, Verify, host_message, proof_message,
 };
 
 pub use live::Live;
@@ -212,6 +212,27 @@ impl Client {
     /// Announces this computer to another one and returns how to reach that one.
     pub async fn start_session(&self, token: &str, device: Uuid) -> Result<Route> {
         answer(self.signed_in(Method::POST, &format!("devices/{device}/sessions"), token)).await
+    }
+
+    /// Lets this computer get a system host, which [`Self::add_host`] does.
+    pub async fn host_ticket(&self, token: &str) -> Result<String> {
+        let new: HostTicket = answer(self.signed_in(Method::POST, "host/ticket", token)).await?;
+        Ok(new.ticket)
+    }
+
+    /// Makes this program the system host of the computer that asked for the ticket.
+    pub async fn add_host(&self, ticket: &str, key: &SecretKey) -> Result<Session> {
+        let body = NewHost {
+            ticket: ticket.to_owned(),
+            key: HEXLOWER.encode(key.public().as_bytes()),
+            signature: HEXLOWER.encode(&key.sign(&host_message(ticket)).to_bytes()),
+        };
+        self.post("host", &body).await
+    }
+
+    /// Turns the system host of this computer off.
+    pub async fn remove_host(&self, token: &str) -> Result<()> {
+        finish(self.signed_in(Method::DELETE, "host", token)).await
     }
 
     async fn prove(&self, email: &str, computer: &Computer) -> Result<DeviceProof> {

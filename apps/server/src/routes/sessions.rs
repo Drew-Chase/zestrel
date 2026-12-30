@@ -4,8 +4,9 @@ use uuid::Uuid;
 use zestrel_protocol::Route;
 
 use crate::util::config::RelaySettings;
+use crate::util::hosts;
 use crate::util::http_error::{Error, Result};
-use crate::util::presence::Presence;
+use crate::util::presence::{Part, Presence, Refusal};
 use crate::util::session::SignedIn;
 use crate::util::visits;
 
@@ -22,11 +23,21 @@ async fn start(
 		.await?
 		.ok_or_else(visits::not_found)?;
 	let (owner, key) = visits::host(&pool, *id).await?;
-	let Some(addresses) = presence.announce(owner, *id, visitor) else {
-		return Err(Error::BadRequest(match presence.is_online(owner, *id) {
-			true => "That computer doesn't accept connections.".to_string(),
-			false => "That computer is offline.".to_string(),
-		}));
+	// Read before it hears of the visitor, who has to come within a minute.
+	let host_key = hosts::key(&pool, *id).await?;
+	let is_own = owner == signed_in.user_id;
+	let (part, addresses) = presence.announce(owner, *id, visitor, is_own).map_err(|refusal| {
+		Error::BadRequest(match refusal {
+			Refusal::Busy => "Someone else is connected to that computer.".to_string(),
+			Refusal::NotHosting if presence.is_online(owner, *id) => {
+				"That computer doesn't accept connections.".to_string()
+			}
+			Refusal::NotHosting => "That computer is offline.".to_string(),
+		})
+	})?;
+	let key = match part {
+		Part::App => key,
+		Part::SystemHost => host_key.ok_or_else(visits::not_found)?,
 	};
 	Ok(HttpResponse::Ok().json(Route {
 		key: data_encoding::HEXLOWER.encode(&key),

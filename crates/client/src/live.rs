@@ -49,11 +49,31 @@ impl Client {
         &self,
         token: &str,
         listener: UnboundedSender<Live>,
+        hosting: watch::Receiver<Option<Hosting>>,
+    ) {
+        self.stay_connected("ws", token, listener, hosting).await;
+    }
+
+    /// The same for a system host, which gets no overview.
+    pub async fn stay_online_as_host(
+        &self,
+        token: &str,
+        listener: UnboundedSender<Live>,
+        hosting: watch::Receiver<Option<Hosting>>,
+    ) {
+        self.stay_connected("host/ws", token, listener, hosting).await;
+    }
+
+    async fn stay_connected(
+        &self,
+        path: &str,
+        token: &str,
+        listener: UnboundedSender<Live>,
         mut hosting: watch::Receiver<Option<Hosting>>,
     ) {
         let mut wait = FIRST_WAIT;
         loop {
-            match self.connect(token, &listener, &mut hosting).await {
+            match self.connect(path, token, &listener, &mut hosting).await {
                 Ended::SignedOut => {
                     let _ = listener.send(Live::SignedOut);
                     return;
@@ -76,13 +96,14 @@ impl Client {
 
     async fn connect(
         &self,
+        path: &str,
         token: &str,
         listener: &UnboundedSender<Live>,
         hosting: &mut watch::Receiver<Option<Hosting>>,
     ) -> Ended {
         let lost = |was_connected| Ended::Lost { was_connected };
         // "http" becomes "ws" and "https" becomes "wss".
-        let address = format!("{}/ws", self.server).replacen("http", "ws", 1);
+        let address = format!("{}/{path}", self.server).replacen("http", "ws", 1);
         let (Ok(mut request), Ok(token)) = (
             address.into_client_request(),
             HeaderValue::from_str(&format!("Bearer {token}")),

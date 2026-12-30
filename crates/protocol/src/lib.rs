@@ -167,6 +167,25 @@ pub fn proof_message(challenge: &str, email: &str) -> Vec<u8> {
     format!("zestrel device 1\n{challenge}\n{}", normalize_email(email)).into_bytes()
 }
 
+/// Lets a computer get a system host. Works once, and for five minutes.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct HostTicket {
+    pub ticket: String,
+}
+
+/// The system host of the computer that the ticket is for. Key and signature are in hexadecimal.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct NewHost {
+    pub ticket: String,
+    pub key: String,
+    /// Of [`host_message`].
+    pub signature: String,
+}
+
+pub fn host_message(ticket: &str) -> Vec<u8> {
+    format!("zestrel host 1\n{ticket}").into_bytes()
+}
+
 /// The form in which addresses are stored and compared.
 pub fn normalize_email(email: &str) -> String {
     email.trim().to_lowercase()
