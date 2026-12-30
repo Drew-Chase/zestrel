@@ -135,6 +135,8 @@ impl Shell {
             _updates,
             _clock,
         }));
+        #[cfg(windows)]
+        self.look_for_system_host();
         cx.notify();
     }
 
@@ -229,7 +231,7 @@ impl Shell {
         }
     }
 
-    fn online_mut(&mut self) -> Option<&mut Online> {
+    pub(crate) fn online_mut(&mut self) -> Option<&mut Online> {
         match &mut self.account {
             Account::SignedIn(online) => Some(online),
             _ => None,

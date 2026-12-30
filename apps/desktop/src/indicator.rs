@@ -25,8 +25,8 @@ impl Shell {
     /// Shows the indicator while somebody is connected.
     pub(crate) fn indicate(&mut self, cx: &mut Context<Self>) {
         #[cfg(not(target_os = "macos"))]
-        self.presence.describe(self.guests().first().map(said_of).as_deref());
-        if self.guests().is_empty() || self.has_indicator {
+        self.presence.describe(self.guest().map(said_of).as_deref());
+        if self.guest().is_none() || self.has_indicator {
             return;
         }
         self.has_indicator = true;
@@ -36,12 +36,12 @@ impl Shell {
         let opening = cx.open_window(options, move |window, cx| {
             cx.new(|cx| {
                 let changes = cx.observe_in(&shell, window, |_, shell, window, cx| {
-                    if shell.read(cx).guests().is_empty() {
+                    if shell.read(cx).guest().is_none() {
                         close(&shell.downgrade(), window, cx);
                     }
                     cx.notify();
                 });
-                if shell.read(cx).guests().is_empty() {
+                if shell.read(cx).guest().is_none() {
                     // They left before this window was there.
                     let shell = shell.downgrade();
                     window.defer(cx, move |window, cx| close(&shell, window, cx));
@@ -53,7 +53,14 @@ impl Shell {
             })
         });
         cx.spawn(async move |this, cx| {
-            if let Err(error) = opening.await {
+            let opened = opening.await;
+            #[cfg(windows)]
+            if opened.is_ok() {
+                // It may have closed again already.
+                this.update(cx, |shell, _| shell.system_host.shows(shell.has_indicator))
+                    .ok();
+            }
+            if let Err(error) = opened {
                 tracing::error!("nobody sees that someone is connected: {error:#}");
                 this.update(cx, |shell, _| {
                     shell.has_indicator = false;
@@ -66,19 +73,31 @@ impl Shell {
         .detach();
     }
 
-    pub(crate) fn guests(&self) -> &[Guest] {
-        self.online().map_or(&[], |online| online.guests.as_slice())
+    /// Who is connected to this computer. There is only ever one.
+    pub(crate) fn guest(&self) -> Option<&Guest> {
+        let guest = self.online().and_then(|online| online.guests.first());
+        #[cfg(windows)]
+        let guest = guest.or(self.system_host.guests.first());
+        guest
     }
 
     pub(crate) fn dismiss_guests(&self) {
         if let Some(online) = self.online() {
             online.line.dismiss_everyone();
         }
+        #[cfg(windows)]
+        self.system_host.dismiss_everyone();
     }
 }
 
 fn close(shell: &WeakEntity<Shell>, window: &mut Window, cx: &mut App) {
-    shell.update(cx, |shell, _| shell.has_indicator = false).ok();
+    shell
+        .update(cx, |shell, _| {
+            shell.has_indicator = false;
+            #[cfg(windows)]
+            shell.system_host.shows(false);
+        })
+        .ok();
     window.remove_window();
 }
 
@@ -130,7 +149,7 @@ impl Render for Indicator {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let shell = self.shell.upgrade();
         let shell = shell.as_ref().map(|shell| shell.read(cx));
-        let guest = shell.and_then(|shell| shell.guests().first());
+        let guest = shell.and_then(Shell::guest);
         let is_own = shell
             .and_then(Shell::online)
             .is_some_and(|online| guest.is_some_and(|guest| guest.owner == online.session.account.email));

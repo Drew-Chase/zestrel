@@ -18,6 +18,8 @@ mod session;
 mod settings;
 mod shell;
 mod sign_in;
+#[cfg(windows)]
+mod system_host;
 mod theme;
 #[cfg(not(target_os = "macos"))]
 mod updates;

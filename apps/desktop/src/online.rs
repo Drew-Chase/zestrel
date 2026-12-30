@@ -39,6 +39,12 @@ where
     })
 }
 
+/// Runs beside the user interface until it ends by itself.
+#[cfg(windows)]
+pub fn spawn(work: impl Future<Output = ()> + Send + 'static) {
+    RUNTIME.spawn(work);
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum News {
     Live(Live),

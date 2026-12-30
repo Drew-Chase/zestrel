@@ -58,6 +58,8 @@ pub struct Shell {
     /// Windows that show other computers.
     pub(crate) sessions: HashMap<Uuid, AnyWindowHandle>,
     pub(crate) has_indicator: bool,
+    #[cfg(windows)]
+    pub(crate) system_host: crate::system_host::SystemHost,
     #[cfg(not(target_os = "macos"))]
     pub(crate) update: crate::updates::Update,
     #[cfg(not(target_os = "macos"))]
@@ -168,6 +170,8 @@ impl Shell {
             identity: None,
             sessions: HashMap::new(),
             has_indicator: false,
+            #[cfg(windows)]
+            system_host: crate::system_host::SystemHost::follow(cx),
             #[cfg(not(target_os = "macos"))]
             update: crate::updates::Update::Impossible,
             #[cfg(not(target_os = "macos"))]
@@ -208,6 +212,8 @@ impl Shell {
     pub(crate) fn open(&mut self, page: Page, cx: &mut Context<Self>) {
         self.page = page;
         self.forget_problem();
+        #[cfg(windows)]
+        self.look_for_system_host();
         if let Some(fields) = self.online().and_then(|online| online.fields.as_ref())
             && page == Page::Settings
         {

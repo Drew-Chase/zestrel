@@ -154,7 +154,7 @@ impl Shell {
             1 => Some("Shared with 1 friend".to_owned()),
             count => Some(format!("Shared with {count} friends")),
         };
-        let guest = self.guests().first().filter(|_| is_this).map(|guest| {
+        let guest = self.guest().filter(|_| is_this).map(|guest| {
             div()
                 .flex()
                 .items_center()

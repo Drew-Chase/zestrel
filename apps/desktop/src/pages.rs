@@ -4,7 +4,7 @@ use gpui_kit::{
 };
 use zestrel_brand::NAME;
 
-use crate::controls::{card, card_title, heading, lead, note, page, small_button};
+use crate::controls::{card, card_title, heading, lead, note, page, problem, small_button};
 use crate::shell::Shell;
 use crate::{assets, theme};
 
@@ -65,6 +65,7 @@ impl Shell {
         });
         let fields = self.online().and_then(|online| online.fields.as_ref());
         let can_host = self.online().is_some_and(|online| online.can_host);
+        let problem_here = self.online().and_then(|online| online.problem.clone()).map(problem);
         // Nobody looks for news at the end of the page.
         #[cfg(not(target_os = "macos"))]
         let update_first = !matches!(
@@ -94,19 +95,25 @@ impl Shell {
                     "Let others connect to this computer",
                     "Your own computers, and friends you share it with. Closing the window doesn't stop this".into(),
                     self.settings.may_be_controlled,
-                    |shell| {
+                    |shell, _cx| {
                         shell.settings.may_be_controlled ^= true;
                         if let Some(online) = shell.online() {
                             online.line.allow(shell.settings.may_be_controlled);
                         }
+                        #[cfg(windows)]
+                        if !shell.settings.may_be_controlled {
+                            shell.turn_system_host_off(_cx);
+                        }
                     },
                     cx,
                 ))
+                .children(self.system_access(cx))
+                .children(problem_here)
                 .child(switch(
                     START_WITH_SYSTEM,
                     "In the background, so this computer can be reached".into(),
                     self.settings.starts_with_system,
-                    |shell| {
+                    |shell, _| {
                         shell.settings.starts_with_system ^= true;
                         #[cfg(not(target_os = "macos"))]
                         crate::background::start_with_system(shell.settings.starts_with_system);
@@ -118,10 +125,39 @@ impl Shell {
                 "Use the system's window frame",
                 format!("Applies the next time you open {NAME}").into(),
                 self.settings.system_window_frame,
-                |shell| shell.settings.system_window_frame ^= true,
+                |shell, _| shell.settings.system_window_frame ^= true,
                 cx,
             ))
             .when(!update_first, |page| page.child(self.about(cx)))
+    }
+
+    #[cfg(windows)]
+    fn system_access(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        use crate::system_host::Access;
+
+        let access = self.system_host.access;
+        let is_offered = self.settings.may_be_controlled && self.may_have_system_host();
+        (is_offered || access != Access::Off).then(|| {
+            switch(
+                "Login screen and admin prompts",
+                match access {
+                    Access::Changing => "One moment…",
+                    _ => {
+                        "Lets your own computers see and control them, even before anyone signs in. Friends can't. \
+                         Windows asks an admin once"
+                    }
+                }
+                .into(),
+                access == Access::On,
+                Shell::switch_system_host,
+                cx,
+            )
+        })
+    }
+
+    #[cfg(not(windows))]
+    fn system_access(&self, _: &mut Context<Self>) -> Option<gpui_kit::Div> {
+        None
     }
 
     #[cfg(target_os = "macos")]
@@ -133,8 +169,8 @@ impl Shell {
             .child(note(format!("{}, in early development", zestrel_brand::MAKER)))
     }
 
-    fn change_settings(&mut self, change: fn(&mut Self), cx: &mut Context<Self>) {
-        change(self);
+    fn change_settings(&mut self, change: fn(&mut Self, &mut Context<Self>), cx: &mut Context<Self>) {
+        change(self, cx);
         let settings = self.settings.clone();
         cx.background_spawn(async move {
             if let Err(error) = settings.save() {
@@ -151,7 +187,7 @@ fn switch(
     title: &'static str,
     text: SharedString,
     is_on: bool,
-    change: fn(&mut Shell),
+    change: fn(&mut Shell, &mut Context<Shell>),
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let toggle = div()

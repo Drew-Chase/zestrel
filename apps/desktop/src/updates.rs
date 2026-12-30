@@ -88,7 +88,7 @@ impl Shell {
 
     fn update_unnoticed(&mut self, cx: &mut Context<Self>) {
         let Update::Ready(version) = &self.update else { return };
-        let is_used = self.has_window() || self.has_indicator || !self.guests().is_empty();
+        let is_used = self.has_window() || self.has_indicator || self.guest().is_some();
         let is_visiting = self
             .sessions
             .values()
