@@ -3,6 +3,8 @@
 #[cfg(any(windows, target_os = "linux"))]
 mod computer;
 mod guests;
+#[cfg(any(windows, target_os = "linux"))]
+mod held;
 mod host;
 pub mod keys;
 mod viewer;

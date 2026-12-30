@@ -95,6 +95,9 @@ pub enum Input {
     },
     /// Nothing is held any more, for example because the window lost the keyboard.
     ReleaseAll,
+    /// Keys are still held. Sent often while they are, so the host notices when the network stands still and doesn't repeat
+    /// a key that was let go long ago. Also sent once at first, by viewers that do this.
+    StillHeld,
     /// One that this version doesn't know yet.
     #[serde(other)]
     Unknown,

@@ -26,6 +26,9 @@ use zestrel_net::{Cursor, MouseButton};
 
 use crate::keys;
 
+/// Programs do that themselves while a key is down.
+pub const REPEATS_KEYS: bool = true;
+
 /// Keeps the monitors on while this exists, if the desktop knows how to.
 pub struct Awake(#[expect(dead_code, reason = "the wish ends with the connection")] Option<zbus::blocking::Connection>);
 

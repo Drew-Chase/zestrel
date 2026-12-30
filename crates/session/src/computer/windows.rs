@@ -13,6 +13,9 @@ use crate::keys;
 /// Marks input that came from another computer, so it isn't sent back there.
 pub const INJECTED: usize = 0x5A45_5354;
 
+/// Windows itself leaves that to the keyboard.
+pub const REPEATS_KEYS: bool = false;
+
 /// Keeps the monitors on, because nobody can see one that went to sleep. This ends with the thread.
 pub struct Awake;
 

@@ -159,10 +159,15 @@ async fn an_announced_computer_watches_and_controls() {
         }
     };
     timeout(LIMIT, pressed).await.unwrap();
+    // The host has to notice when the network stands still.
+    tokio::time::sleep(Duration::from_millis(500)).await;
     // The key is let go although the viewer never said so.
     drop(watching);
     becomes(&host, &[]).await;
-    let inputs = desk.inputs.lock().unwrap().clone();
+    let mut inputs = desk.inputs.lock().unwrap().clone();
+    let all = inputs.len();
+    inputs.retain(|input| *input != Input::StillHeld);
+    assert!(all - inputs.len() >= 5, "{} reminders", all - inputs.len());
     assert_eq!(
         inputs,
         [Input::ReleaseAll, Input::Move { x: 1, y: 2 }, press, Input::ReleaseAll]

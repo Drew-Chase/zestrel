@@ -1,5 +1,6 @@
 //! Watches and controls another computer.
 
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock, mpsc};
 use std::thread;
@@ -8,7 +9,7 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use tokio::sync::mpsc as queue;
 use tokio::task::JoinHandle;
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 use zestrel_net::{
     Assembler, Connection, Cursor, Frame, Input, Network, RecvStream, Screen, SendStream, ToHost, ToViewer, close,
     link, read_message, write_message,
@@ -21,6 +22,9 @@ const MOST_WAITING: usize = 8;
 const LATE: Duration = Duration::from_millis(50);
 const KEYFRAME_PAUSE: Duration = Duration::from_millis(150);
 const GREETING_LIMIT: Duration = Duration::from_secs(10);
+
+/// How often the host hears that keys are still held.
+const REMINDER: Duration = Duration::from_millis(50);
 
 /// Decodes and shows pictures. Made and used on a thread of its own.
 pub trait Show {
@@ -204,9 +208,10 @@ impl Watch {
                 // The host only learns of a stream once something arrives on it.
                 write_message(&mut control, &ToHost::Keyframe).await?;
                 write_message(&mut input, &Input::ReleaseAll).await?;
+                write_message(&mut input, &Input::StillHeld).await?;
                 anyhow::Ok((control, listening, input))
             };
-            let (control, listening, input) = tokio::time::timeout(GREETING_LIMIT, greeting).await??;
+            let (control, listening, input) = timeout(GREETING_LIMIT, greeting).await??;
             let _ = self.events.send(Event::Connected);
             tokio::select! {
                 result = ask(control, to_ask) => result,
@@ -260,8 +265,28 @@ async fn ask(mut stream: SendStream, mut wishes: queue::UnboundedReceiver<ToHost
 
 async fn act(mut stream: SendStream, mut inputs: queue::UnboundedReceiver<Input>) -> Result<()> {
     let mut waiting = Vec::new();
-    while inputs.recv_many(&mut waiting, 64).await > 0 {
+    let mut held = BTreeSet::new();
+    loop {
+        let count = match held.is_empty() {
+            true => inputs.recv_many(&mut waiting, 64).await,
+            false => match timeout(REMINDER, inputs.recv_many(&mut waiting, 64)).await {
+                Ok(count) => count,
+                Err(_) => {
+                    write_message(&mut stream, &Input::StillHeld).await?;
+                    continue;
+                }
+            },
+        };
+        if count == 0 {
+            return Ok(());
+        }
         for (index, input) in waiting.iter().enumerate() {
+            match *input {
+                Input::Key { key, is_down: true } => drop(held.insert(key)),
+                Input::Key { key, is_down: false } => drop(held.remove(&key)),
+                Input::ReleaseAll => held.clear(),
+                _ => {}
+            }
             // After a pause of the network, only the newest place of the pointer matters.
             let is_old = matches!(
                 (input, waiting.get(index + 1)),
@@ -273,7 +298,6 @@ async fn act(mut stream: SendStream, mut inputs: queue::UnboundedReceiver<Input>
         }
         waiting.clear();
     }
-    Ok(())
 }
 
 async fn watch(connection: &Connection, frames: mpsc::SyncSender<Work>) -> Result<()> {

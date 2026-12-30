@@ -25,6 +25,8 @@ const GREETING_LIMIT: Duration = Duration::from_secs(10);
 const MOST_WAITING: usize = 16;
 /// Input that waits for this computer. The viewer has to wait too when it's full.
 const MOST_INPUT: usize = 256;
+/// Programs repeat a held key after 250 ms at the earliest. Until then a silent viewer has to be noticed.
+const SILENCE: Duration = Duration::from_millis(200);
 const MOST_WISHES: usize = 64;
 
 /// The screen and the input of a computer.
@@ -35,6 +37,9 @@ pub trait Desk: Send + Sync + 'static {
     /// Does what the viewer did. Runs on another thread, always the same one during a session. Ends with
     /// [`Input::ReleaseAll`].
     fn act(&self, input: Input);
+
+    /// Nothing came from the viewer for a moment, and nobody knows whether keys are still held. On the thread of `act`.
+    fn miss_viewer(&self) {}
 }
 
 /// What the viewer wants from the screen.
@@ -239,8 +244,11 @@ async fn run(desk: Arc<dyn Desk>, connection: &Connection) -> Result<()> {
     })?;
     let (acting, mut actions) = queue::channel(MOST_INPUT);
     let hands = thread::Builder::new().name("input".to_owned()).spawn(move || {
-        while let Some(input) = actions.blocking_recv() {
-            desk.act(input);
+        while let Some(action) = actions.blocking_recv() {
+            match action {
+                Some(input) => desk.act(input),
+                None => desk.miss_viewer(),
+            }
         }
         desk.act(Input::ReleaseAll);
     })?;
@@ -282,9 +290,19 @@ async fn read_wishes(mut stream: RecvStream, wishes: mpsc::SyncSender<Wish>) -> 
     }
 }
 
-async fn read_input(mut stream: RecvStream, actions: queue::Sender<Input>) -> Result<()> {
+/// Passes on what the viewer does, and `None` once when it is silent.
+async fn read_input(mut stream: RecvStream, actions: queue::Sender<Option<Input>>) -> Result<()> {
     loop {
-        let input = read_message(&mut stream).await?;
-        actions.send(input).await?;
+        let reading = read_message(&mut stream);
+        tokio::pin!(reading);
+        let input = tokio::select! {
+            biased;
+            input = &mut reading => input,
+            () = tokio::time::sleep(SILENCE) => {
+                actions.send(None).await?;
+                reading.await
+            }
+        };
+        actions.send(Some(input?)).await?;
     }
 }
