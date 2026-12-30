@@ -2,7 +2,7 @@
 # Installs Zestrel for one user on any Linux system, with a systemd service for that user.
 set -eu
 
-repository="Drew-Chase/zestrel"
+releases="https://api.zestrel.app/releases"
 name="Zestrel"
 program="zestrel"
 app_id="app.zestrel.desktop"
@@ -16,7 +16,7 @@ Installs Zestrel for your user, or updates it.
 Usage: installer.sh [options]
 
   --version VERSION  Install this version instead of the newest
-  --file PATH        Install from a downloaded .tar.gz instead of GitHub
+  --file PATH        Install from a downloaded .tar.gz instead of downloading one
   --uninstall        Remove Zestrel and keep its settings
   --help             Show this help
 USAGE
@@ -47,16 +47,16 @@ download() {
 
 fetch_archive() {
   [ "$(uname -m)" = x86_64 ] || fail "there is no $name for $(uname -m) processors yet."
-  address="https://github.com/$repository/releases/latest/download"
+  address="$releases/latest"
   if [ -n "$version" ]; then
     version="${version#v}"
     case "$version" in
       *[!0-9A-Za-z.+-]*) fail "\"$version\" is not a version." ;;
     esac
-    address="https://github.com/$repository/releases/download/v$version"
+    address="$releases/$version"
   fi
   download "$address/SHA256SUMS.txt" "$work/SHA256SUMS.txt" ||
-    fail "that release can't be found at https://github.com/$repository/releases"
+    fail "that version can't be downloaded. All versions are at https://zestrel.app/changelog/"
   file="$(awk '$2 ~ /-linux-x86_64-portable\.tar\.gz$/ { print $2 }' "$work/SHA256SUMS.txt")"
   case "$file" in
     "" | *[!0-9A-Za-z._+-]*) fail "the release has no download for Linux." ;;
