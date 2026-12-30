@@ -18,6 +18,7 @@ an account and introduces them to each other. See [README.md](README.md).
 |---|---|---|---|
 | `zestrel` | `apps/desktop` | The desktop app | Windows, macOS, Linux |
 | `zestrel_service` | `apps/service` | Starts the app for whoever signs in, and installs updates | Windows |
+| `zestrel_host` | `apps/host` | The system host: login screen and admin prompts, for the account's own computers | Windows |
 | `zestrel_server` | `apps/server` | JSON API, no web pages | The owner's server |
 | `zestrel_relay` | `apps/relay` | Relay for connections that can't be direct, built on iroh-relay | The owner's server |
 | `zestrel_hosting` | `crates/hosting` | Restarts the server and the relay after an upload | The owner's server |
@@ -28,6 +29,7 @@ an account and introduces them to each other. See [README.md](README.md).
 | `zestrel_session` | `crates/session` | A session from both sides: `Host` and `Visit` | Everywhere, hosting on Windows and Linux |
 | `zestrel_protocol` | `crates/protocol` | Messages shared by the API and the apps | Everywhere |
 | `zestrel_brand` | `crates/brand` | Product name and app ID | Everywhere |
+| `zestrel_system` | `crates/system` | What the app, the service and the system host agree on | Windows |
 | `zestrel_update` | `crates/update` | Finds, checks and installs new versions | Windows, Linux |
 | `packager` | `tools/packager` | Builds the installers and signs releases | Windows, Linux |
 | `latency` | `spikes/latency` | Throwaway latency test, its own workspace | Windows |
@@ -64,6 +66,10 @@ Key facts:
   program, the private key is a GitHub secret. File names carry the version, so never change how they are built: older
   copies look for them. The app asks the service with control code 200, which takes no other input, because every user
   may send it. The service runs as SYSTEM, so it only trusts files in folders that only admins can write to.
+- **System host:** see [docs/windows-host.md](docs/windows-host.md). It runs as SYSTEM, off until an admin allows it, with
+  its own key and token in the table `hosts`. The server sends the account's own computers there and friends to the app,
+  always. The app may only tell it whether it shows the guests, and to end a session: any program of the user could do the
+  same, so never add anything else to `FromApp`. Development builds run it without an admin, in `HKCU`.
 - **Linux hosts:** Wayland only, tried on Hyprland. `crates/media/src/linux` captures with `ext-image-copy-capture` into
   images the encoder shares. Hyprland reports the whole screen as changed every time, so `vulkan/differences.rs` compares
   the last two pictures on the card. `crates/session/src/computer/linux.rs` uses `wlr-virtual-pointer` and
@@ -84,8 +90,8 @@ Key facts:
   reached from a second computer once the relay was there, and sent video. On Hyprland, mouse, keyboard, choosing a
   monitor, tray and background were tried on the computer itself, not yet from another one. Untested: rotated monitors,
   autostart on Linux, and viewing from macOS. Next: KDE Plasma through the desktop portal, then X11.
-  Decided but not built: the login screen and admin prompts of Windows through the service, sound, controllers, and
-  file copying in both directions.
+  The system host was tried as a development build only, not yet at a login screen or an admin prompt.
+  Decided but not built: sound, controllers, and file copying in both directions.
   The look is settled, see [docs/design.md](docs/design.md): follow it in the app and on the website.
   Installers and updates passed the release workflow's tests on GitHub. Untested: the service starting the app at a real
   sign-in, the systemd service on a real desktop, and an update from a published release.

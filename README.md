@@ -72,7 +72,8 @@ That is one PC talking to itself with an NVIDIA GPU, so a real network and the m
 | Part | Folder | What it does |
 |---|---|---|
 | Desktop app | `apps/desktop` | The app on every computer, drawn with [GPUI](https://www.gpui.rs) |
-| Service | `apps/service` | Starts the app on Windows, and installs updates |
+| Service | `apps/service` | Starts the app and the system host on Windows, and installs updates |
+| System host | `apps/host` | Shows the login screen and admin prompts of Windows to your own computers |
 | Server | `apps/server` | A JSON API for accounts, computers and friends, with [Actix](https://actix.rs) and MySQL |
 | Relay | `apps/relay` | Passes encrypted traffic along when two computers can't connect directly |
 | Website | `website` | [zestrel.app](https://zestrel.app) |
@@ -84,6 +85,7 @@ That is one PC talking to itself with an NVIDIA GPU, so a real network and the m
 | Brand | `crates/brand` | Product name and app ID |
 | Hosting | `crates/hosting` | Restarts the server and the relay after an upload |
 | Update | `crates/update` | Finds, checks and installs new versions |
+| System | `crates/system` | What the app, the service and the system host agree on, on Windows |
 | Packager | `tools/packager` | Builds the installers and signs releases |
 
 The server only introduces computers to each other. [iroh](https://www.iroh.computer) connects them directly, falling

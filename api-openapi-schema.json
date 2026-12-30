@@ -43,6 +43,10 @@
       "description": "The current state of the account."
     },
     {
+      "name": "System host",
+      "description": "A second program on a Windows computer, which shows its login screen and admin prompts to the account's own computers. An admin has to allow it."
+    },
+    {
       "name": "Status"
     }
   ],
@@ -1039,6 +1043,171 @@
         }
       }
     },
+    "/host/ticket": {
+      "post": {
+        "operationId": "hostTicket",
+        "tags": [
+          "System host"
+        ],
+        "summary": "Allow this computer to get a system host",
+        "description": "The ticket works once and for five minutes. Only the newest one of a computer counts.",
+        "responses": {
+          "200": {
+            "description": "A new ticket.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostTicket"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/host": {
+      "post": {
+        "operationId": "addHost",
+        "tags": [
+          "System host"
+        ],
+        "summary": "Set up a system host",
+        "description": "Gives the computer that asked for the ticket a system host, instead of the one it had. The answer holds a token that only works for `/host/ws`.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewHost"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The host is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not possible with this ticket or key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                },
+                "examples": {
+                  "late": {
+                    "value": {
+                      "error": "That took too long. Please try again."
+                    }
+                  },
+                  "key": {
+                    "value": {
+                      "error": "This computer's key isn't valid."
+                    }
+                  },
+                  "gone": {
+                    "value": {
+                      "error": "That computer signed out."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeHost",
+        "tags": [
+          "System host"
+        ],
+        "summary": "Turn this computer's system host off",
+        "description": "Signs the host out, which also forgets its key. Uses the token of the computer, not that of the host.",
+        "responses": {
+          "204": {
+            "description": "It's off."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/host/ws": {
+      "get": {
+        "operationId": "connectHost",
+        "tags": [
+          "System host"
+        ],
+        "summary": "Stay online as a system host",
+        "description": "Like `/ws`, with the token of a system host. There is no `overview`. While it hosts, `visitor` announces the account's own computers here, and friends to `/ws`.",
+        "parameters": [
+          {
+            "name": "Upgrade",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "websocket"
+            }
+          },
+          {
+            "name": "Sec-WebSocket-Version",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "13"
+            }
+          },
+          {
+            "name": "Sec-WebSocket-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "Connected. Each text message is a `ServerMessage`.",
+            "x-message-schema": {
+              "$ref": "#/components/schemas/ServerMessage"
+            }
+          },
+          "400": {
+            "description": "The request isn't a valid WebSocket handshake."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/devices/{id}": {
       "parameters": [
         {
@@ -1175,6 +1344,11 @@
                   "closed": {
                     "value": {
                       "error": "That computer doesn't accept connections."
+                    }
+                  },
+                  "busy": {
+                    "value": {
+                      "error": "Someone else is connected to that computer."
                     }
                   }
                 }
@@ -2486,6 +2660,42 @@
             "not_hosting": "#/components/schemas/NotHostingMessage"
           }
         }
+      },
+      "HostTicket": {
+        "type": "object",
+        "properties": {
+          "ticket": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "ticket"
+        ]
+      },
+      "NewHost": {
+        "type": "object",
+        "properties": {
+          "ticket": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "key": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "The host's ed25519 public key."
+          },
+          "signature": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{128}$",
+            "description": "Of `zestrel host 1`, a line break and the ticket, made with that key."
+          }
+        },
+        "required": [
+          "ticket",
+          "key",
+          "signature"
+        ]
       }
     }
   },

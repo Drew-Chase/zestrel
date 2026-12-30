@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- The login screen, the lock screen and admin prompts of Windows, for your own computers. An admin turns this on once in the
+  settings. Friends never see these screens.
+- A Ctrl+Alt+Del button while you control a computer that allows it.
+
 ## [0.1.0] - 2026-12-30
 
 The first release. It is an early version: sound, controllers, copying files, and the login screen and admin prompts of
