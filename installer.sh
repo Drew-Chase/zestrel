@@ -17,7 +17,8 @@ Usage: installer.sh [options]
 
   --version VERSION  Install this version instead of the newest
   --file PATH        Install from a downloaded .tar.gz instead of downloading one
-  --uninstall        Remove Zestrel and keep its settings
+  --uninstall        Remove Zestrel and keep its settings and sign-in
+  --purge            With --uninstall: remove those too, so nothing is left
   --help             Show this help
 USAGE
 }
@@ -193,12 +194,71 @@ install_app() {
   say "To remove it: $home/installer.sh --uninstall"
 }
 
+# Copies that the service didn't start. They would write their settings again.
+running() {
+  for process in /proc/[0-9]*; do
+    case "$(readlink "$process/exe" 2>/dev/null)" in
+      "$home/$program" | "$home/$program (deleted)") printf '%s\n' "${process#/proc/}" ;;
+    esac
+  done
+}
+
+stop_app() {
+  for process in $(running); do
+    kill "$process" 2>/dev/null || true
+  done
+  tries=0
+  while [ -n "$(running)" ]; do
+    tries=$((tries + 1))
+    [ "$tries" -le 10 ] || fail "$name is still running. Quit it, then try again."
+    sleep 1
+  done
+}
+
+secrets() {
+  busctl --user call org.freedesktop.secrets "$@" 2>/dev/null
+}
+
+find_secrets() {
+  found="$(secrets /org/freedesktop/secrets org.freedesktop.Secret.Service SearchItems 'a{ss}' 1 service "$name")" ||
+    return 1
+  printf '%s\n' "$found" | tr ' ' '\n' | sed -n 's/^"\(\/.*\)"$/\1/p'
+}
+
+# The sign-in and this computer's key. Fails when some may be left.
+forget_secrets() {
+  if has busctl; then
+    for item in $(find_secrets); do
+      secrets "$item" org.freedesktop.Secret.Item Delete >/dev/null || true
+    done
+    left="$(find_secrets)" && [ -z "$left" ]
+  elif has secret-tool; then
+    secret-tool clear service "$name" 2>/dev/null
+  else
+    return 1
+  fi
+}
+
+purge() {
+  # Written by the app, which names its folder like its program.
+  rm -rf "${config:?}/${program:?}"
+  say "If this computer is still in your list, remove it there on another one."
+  if forget_secrets; then
+    say "Removed $name with its settings and sign-in."
+  else
+    say "Removed $name and its settings. Your keychain is locked or can't be reached, so it may still hold the sign-in."
+    say "Unlock it and run this again, or delete the entries named $name in your password app."
+    return 1
+  fi
+}
+
 uninstall_app() {
-  if [ ! -d "$home" ] && [ ! -e "$desktop_file" ]; then
+  if [ ! -d "$home" ] && [ ! -e "$desktop_file" ] && [ "$is_purge" = false ]; then
     say "$name was not installed by this script."
     return 0
   fi
   control disable --now "$unit" || true
+  stop_app
   rm -f "${unit_file:?}"
   control daemon-reload || true
   if [ "$(readlink "$command_path" 2>/dev/null)" = "$home/$program" ]; then
@@ -210,7 +270,11 @@ uninstall_app() {
   rmdir "$home" 2>/dev/null || true
   rm -f "${desktop_file:?}" "${icon_file:?}" "${autostart_file:?}"
   refresh_launcher
-  say "Removed $name. Its settings are still there."
+  if [ "$is_purge" = true ]; then
+    purge
+  else
+    say "Removed $name. Its settings and sign-in are still there, --uninstall --purge removes them too."
+  fi
 }
 
 main() {
@@ -218,6 +282,7 @@ main() {
   archive=""
   action="install"
   is_update=false
+  is_purge=false
   while [ $# -gt 0 ]; do
     case "$1" in
       --version | --file)
@@ -227,6 +292,7 @@ main() {
         ;;
       --update) is_update=true ;;
       --uninstall) action="uninstall" ;;
+      --purge) is_purge=true ;;
       --help | -h)
         usage
         return 0
@@ -236,6 +302,9 @@ main() {
     shift
   done
 
+  if [ "$is_purge" = true ] && [ "$action" != uninstall ]; then
+    fail "--purge only works together with --uninstall."
+  fi
   [ "$(uname -s)" = Linux ] || fail "this script is for Linux."
   [ "$(id -u)" -ne 0 ] || fail "run this as your own user, without sudo."
   [ -n "${HOME:-}" ] || fail "HOME is not set."

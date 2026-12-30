@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The login screen, the lock screen and admin prompts of Windows, for your own computers. An admin turns this on once in the
   settings. Friends never see these screens.
 - A Ctrl+Alt+Del button while you control a computer that allows it.
+- `--uninstall --purge` for the Linux installer, which also removes the settings and the sign-in.
 
 ### Changed
 

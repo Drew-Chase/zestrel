@@ -54,7 +54,8 @@ again if it crashes. The installers aren't signed yet, so Windows warns about an
 
 **Linux** needs no admin. `installer.sh` puts everything into the home folder: the program into `~/.local/lib/zestrel`,
 the command `zestrel` into `~/.local/bin`, a `.desktop` file, an icon, and a systemd service of the user. The service
-starts with the desktop. `installer.sh --uninstall` removes it all and keeps the settings.
+starts with the desktop. `installer.sh --uninstall` removes it all and keeps the settings and the
+sign-in. With `--purge` those go too: the folder `~/.config/zestrel` and the entries in the keychain.
 
 **Portable** versions install nothing and keep everything in the folder `data` beside the program: the settings, the
 sign-in and the computer's key. Whoever gets a copy of that folder is signed in too, because the system's keychain
