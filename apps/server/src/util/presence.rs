@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use uuid::Uuid;
-use zestrel_protocol::{Hosting, Visitor};
+use zestrel_protocol::{Control, Hosting, Visitor};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
@@ -39,6 +39,8 @@ pub enum Refusal {
 	NotHosting,
 	/// Someone else is there.
 	Busy,
+	/// It wouldn't keep the visitor from using what it may not.
+	Outdated,
 }
 
 struct Connection {
@@ -153,6 +155,9 @@ impl Presence {
 			}
 		}
 		let (part, connection, hosting) = chosen.ok_or(Refusal::NotHosting)?;
+		if visitor.control != Control::ALL && !hosting.knows_limits {
+			return Err(Refusal::Outdated);
+		}
 		let announced = connection.events.send(Event::Visitor(visitor));
 		announced.map_err(|_| Refusal::NotHosting)?;
 		Ok((part, hosting.addresses.clone()))

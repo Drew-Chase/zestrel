@@ -2,7 +2,7 @@
 
 use sqlx::{MySqlConnection, MySqlPool};
 use uuid::Uuid;
-use zestrel_protocol::{Device, Friend, FriendRequest, Overview, SharedDevice, System};
+use zestrel_protocol::{Control, Friend, FriendRequest, Limit, Overview, SharedDevice, System};
 
 use crate::util::devices;
 use crate::util::http_error::{Error, Result};
@@ -24,19 +24,28 @@ pub async fn overview(pool: &MySqlPool, presence: &Presence, user: &SignedIn) ->
 	// Before reading on, so that anything a friend changes from here on leads to another look.
 	presence.watch(user.user_id, friends.iter().map(|(id, _)| *id).collect());
 
-	let shares: Vec<(Uuid, Uuid)> = sqlx::query_as("SELECT device_id, friend_id FROM shares WHERE owner_id = ?")
-		.bind(user.user_id)
-		.fetch_all(pool)
-		.await?;
+	let shares: Vec<(Uuid, Uuid, bool, bool)> = sqlx::query_as(
+		"SELECT device_id, friend_id, mouse, keyboard FROM shares WHERE owner_id = ? ORDER BY friend_id",
+	)
+	.bind(user.user_id)
+	.fetch_all(pool)
+	.await?;
 	let mut devices = devices::list(pool, presence, user.user_id).await?;
-	for Device { id, shared_with, .. } in &mut devices {
-		shared_with.extend(
-			shares
-				.iter()
-				.filter(|(device, _)| device == id)
-				.map(|(_, friend)| *friend),
-		);
-		shared_with.sort();
+	for device in &mut devices {
+		for (_, friend, mouse, keyboard) in shares.iter().filter(|(id, ..)| *id == device.id) {
+			let (friend, control) = (
+				*friend,
+				Control {
+					mouse: *mouse,
+					keyboard: *keyboard,
+				},
+			);
+			device.shared_with.push(friend);
+			if control != Control::ALL {
+				device.limits.push(Limit { friend, control });
+			}
+		}
+		device.shared_with.sort();
 	}
 	Ok(Overview {
 		devices,
@@ -76,10 +85,12 @@ async fn shared_with(pool: &MySqlPool, presence: &Presence, user: Uuid) -> Resul
 		name: String,
 		operating_system: String,
 		last_seen: i64,
+		mouse: bool,
+		keyboard: bool,
 	}
 	let rows: Vec<Row> = sqlx::query_as(
 		"SELECT d.id, s.owner_id, u.email, d.name, d.operating_system,
-		        CAST(UNIX_TIMESTAMP(d.last_seen_at) AS SIGNED) AS last_seen
+		        CAST(UNIX_TIMESTAMP(d.last_seen_at) AS SIGNED) AS last_seen, s.mouse, s.keyboard
 		 FROM shares s JOIN devices d ON d.id = s.device_id JOIN users u ON u.id = s.owner_id
 		 WHERE s.friend_id = ? ORDER BY u.email, d.created_at, d.id",
 	)
@@ -94,6 +105,10 @@ async fn shared_with(pool: &MySqlPool, presence: &Presence, user: Uuid) -> Resul
 		name: row.name,
 		system: System::from_name(&row.operating_system),
 		last_seen: row.last_seen,
+		control: Control {
+			mouse: row.mouse,
+			keyboard: row.keyboard,
+		},
 	});
 	Ok(devices.collect())
 }
@@ -264,18 +279,38 @@ pub async fn unfriend(pool: &MySqlPool, presence: &Presence, user: &SignedIn, fr
 	Ok(())
 }
 
-pub async fn share(pool: &MySqlPool, presence: &Presence, user: &SignedIn, device: Uuid, friend: Uuid) -> Result<()> {
+/// Lets a friend use a computer. Without `control`, a limit from before stays.
+pub async fn share(
+	pool: &MySqlPool,
+	presence: &Presence,
+	user: &SignedIn,
+	(device, friend): (Uuid, Uuid),
+	control: Option<Control>,
+) -> Result<()> {
+	let first = control.unwrap_or_default();
 	// Only shares the account's own computer, and only with a friend.
 	sqlx::query(
-		"INSERT IGNORE INTO shares (device_id, owner_id, friend_id)
-		 SELECT d.id, d.user_id, f.friend_id FROM devices d JOIN friendships f ON f.user_id = d.user_id
+		"INSERT IGNORE INTO shares (device_id, owner_id, friend_id, mouse, keyboard)
+		 SELECT d.id, d.user_id, f.friend_id, ?, ? FROM devices d JOIN friendships f ON f.user_id = d.user_id
 		 WHERE d.id = ? AND d.user_id = ? AND f.friend_id = ?",
 	)
+	.bind(first.mouse)
+	.bind(first.keyboard)
 	.bind(device)
 	.bind(user.user_id)
 	.bind(friend)
 	.execute(pool)
 	.await?;
+	if let Some(control) = control {
+		sqlx::query("UPDATE shares SET mouse = ?, keyboard = ? WHERE device_id = ? AND owner_id = ? AND friend_id = ?")
+			.bind(control.mouse)
+			.bind(control.keyboard)
+			.bind(device)
+			.bind(user.user_id)
+			.bind(friend)
+			.execute(pool)
+			.await?;
+	}
 	let is_shared: Option<i32> =
 		sqlx::query_scalar("SELECT 1 FROM shares WHERE device_id = ? AND owner_id = ? AND friend_id = ?")
 			.bind(device)

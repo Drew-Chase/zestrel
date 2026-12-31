@@ -17,6 +17,7 @@ fn at(port: u16, visitors: Vec<Uuid>) -> Option<Hosting> {
 	Some(Hosting {
 		addresses: vec![format!("192.168.1.5:{port}")],
 		visitors,
+		knows_limits: true,
 	})
 }
 

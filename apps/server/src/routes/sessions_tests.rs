@@ -6,7 +6,7 @@ use sqlx::MySqlPool;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::watch;
 use zestrel_client::{Error, Live};
-use zestrel_protocol::{Hosting, Session};
+use zestrel_protocol::{Control, Hosting, Session};
 
 use super::account_tests::{EMAIL, PASSWORD, Server, computer, passes, refused};
 
@@ -54,6 +54,7 @@ async fn a_computer_hears_who_is_coming(pool: MySqlPool) {
 	hosting.send_replace(Some(Hosting {
 		addresses: vec!["192.168.1.5:41000".to_string()],
 		visitors: Vec::new(),
+		..Hosting::default()
 	}));
 	accepts(&mut desks, &desk, true).await;
 	let route = connect().await.unwrap();
@@ -105,8 +106,8 @@ async fn sessions_end_when_access_does(pool: MySqlPool) {
 		_ => None,
 	})
 	.await;
-	let share = |is_shared| server.client.share(&desk.token, desk.device, friend, is_shared);
-	share(true).await.unwrap();
+	let share = |control| server.client.share(&desk.token, desk.device, friend, control);
+	share(Some(Control::ALL)).await.unwrap();
 	connect().await.unwrap();
 
 	// The server may say it more than once until the session is reported as over.
@@ -120,10 +121,54 @@ async fn sessions_end_when_access_does(pool: MySqlPool) {
 		hosting.send_replace(Some(Hosting {
 			addresses: Vec::new(),
 			visitors,
+			knows_limits: true,
 		}));
 	};
 	in_session(vec![bob.device, laptop.device]);
-	share(false).await.unwrap();
+
+	// A limit reaches the session that is going on, and the next one.
+	let mouse = Control {
+		mouse: true,
+		keyboard: false,
+	};
+	let limited = |control| {
+		move |live| match live {
+			Live::Limit(device, new) if device == bob.device && new == control => Some(()),
+			_ => None,
+		}
+	};
+	share(Some(mouse)).await.unwrap();
+	next(&mut desks, limited(mouse)).await;
+	let http = reqwest::Client::new();
+	// Older apps don't say how much, which must not lift the limit.
+	let path = format!("{}/devices/{}/friends/{friend}", server.address, desk.device);
+	let old_app = http.put(&path).bearer_auth(&desk.token);
+	assert_eq!(old_app.send().await.unwrap().status(), 204);
+	let nonsense = http.put(&path).bearer_auth(&desk.token).body("{\"control\":{}}");
+	assert_eq!(nonsense.send().await.unwrap().status(), 400);
+	in_session(vec![laptop.device]);
+	connect().await.unwrap();
+	let visitor = next(&mut desks, |live| match live {
+		Live::Visitor(visitor) if visitor.control != Control::ALL => Some(visitor),
+		_ => None,
+	})
+	.await;
+	assert_eq!((visitor.device, visitor.control), (bob.device, mouse));
+
+	// Computers that don't know limits get nobody who has one.
+	hosting.send_replace(Some(Hosting {
+		visitors: vec![bob.device],
+		..Hosting::default()
+	}));
+	next(&mut desks, dismissed(bob.device)).await;
+	hosting.send_replace(Some(Hosting::default()));
+	refused(connect().await, "needs the newest");
+	server.client.start_session(&laptop.token, desk.device).await.unwrap();
+	share(Some(Control::ALL)).await.unwrap();
+	connect().await.unwrap();
+
+	in_session(vec![bob.device, laptop.device]);
+	share(None).await.unwrap();
 	next(&mut desks, dismissed(bob.device)).await;
 	refused(connect().await, "can't use");
 	in_session(vec![laptop.device]);

@@ -29,6 +29,9 @@ async fn start(
 	let (part, addresses) = presence.announce(owner, *id, visitor, is_own).map_err(|refusal| {
 		Error::BadRequest(match refusal {
 			Refusal::Busy => "Someone else is connected to that computer.".to_string(),
+			Refusal::Outdated => {
+				"That computer needs the newest Zestrel first, because its owner limits what you may use.".to_string()
+			}
 			Refusal::NotHosting if presence.is_online(owner, *id) => {
 				"That computer doesn't accept connections.".to_string()
 			}

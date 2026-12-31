@@ -1,10 +1,10 @@
 use actix_web::{HttpRequest, HttpResponse, Responder, delete, get, post, put, web};
 use sqlx::MySqlPool;
 use uuid::Uuid;
-use zestrel_protocol::Invite;
+use zestrel_protocol::{Invite, Share};
 
 use crate::util::friends;
-use crate::util::http_error::Result;
+use crate::util::http_error::{Error, Result};
 use crate::util::limits::{self, client_group};
 use crate::util::mail::{self, Mailer};
 use crate::util::presence::Presence;
@@ -79,11 +79,21 @@ async fn dismiss(
 async fn share(
 	signed_in: SignedIn,
 	path: web::Path<(Uuid, Uuid)>,
+	body: web::Bytes,
 	pool: web::Data<MySqlPool>,
 	presence: web::Data<Presence>,
 ) -> Result<impl Responder> {
 	let (device, friend) = path.into_inner();
-	friends::share(&pool, &presence, &signed_in, device, friend).await?;
+	// Older apps send nothing. Anything else must not end up as a share without limits.
+	let share: Option<Share> = match body.is_empty() {
+		true => None,
+		false => Some(
+			serde_json::from_slice(&body)
+				.map_err(|_| Error::BadRequest("That's no way to share a computer.".to_string()))?,
+		),
+	};
+	let control = share.map(|share| share.control);
+	friends::share(&pool, &presence, &signed_in, (device, friend), control).await?;
 	Ok(HttpResponse::NoContent().finish())
 }
 

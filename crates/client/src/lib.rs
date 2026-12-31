@@ -11,9 +11,9 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use uuid::Uuid;
 use zestrel_protocol::{
-    Challenge, CodeNeeded, CodeSent, ConfirmAuthenticator, DeviceProof, Failure, Forgot, HostTicket, Invite, Login,
-    LoginCode, NewAuthenticator, NewHost, RecoveryCodes, Register, RemoveAuthenticator, Rename, Reset, Route,
-    SecondStep, Security, Session, StartAuthenticator, System, Verify, host_message, proof_message,
+    Challenge, CodeNeeded, CodeSent, ConfirmAuthenticator, Control, DeviceProof, Failure, Forgot, HostTicket, Invite,
+    Login, LoginCode, NewAuthenticator, NewHost, RecoveryCodes, Register, RemoveAuthenticator, Rename, Reset, Route,
+    SecondStep, Security, Session, Share, StartAuthenticator, System, Verify, host_message, proof_message,
 };
 
 pub use live::Live;
@@ -203,10 +203,14 @@ impl Client {
         finish(self.signed_in(Method::DELETE, &format!("friend-requests/{request}"), token)).await
     }
 
-    /// Lets a friend use one of this account's computers, or stops that.
-    pub async fn share(&self, token: &str, device: Uuid, friend: Uuid, is_shared: bool) -> Result<()> {
-        let method = if is_shared { Method::PUT } else { Method::DELETE };
-        finish(self.signed_in(method, &format!("devices/{device}/friends/{friend}"), token)).await
+    /// Lets a friend use this much of one of this account's computers, or stops that.
+    pub async fn share(&self, token: &str, device: Uuid, friend: Uuid, control: Option<Control>) -> Result<()> {
+        let path = format!("devices/{device}/friends/{friend}");
+        finish(match control {
+            Some(control) => self.signed_in(Method::PUT, &path, token).json(&Share { control }),
+            None => self.signed_in(Method::DELETE, &path, token),
+        })
+        .await
     }
 
     /// Announces this computer to another one and returns how to reach that one.

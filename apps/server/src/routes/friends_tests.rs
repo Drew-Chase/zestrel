@@ -6,7 +6,7 @@ use sqlx::MySqlPool;
 use tokio::sync::mpsc::UnboundedReceiver;
 use uuid::Uuid;
 use zestrel_client::{Error, Live};
-use zestrel_protocol::{Overview, Session};
+use zestrel_protocol::{Control, Overview, Session};
 
 use super::account_tests::{EMAIL, PASSWORD, Server, computer, refused, signed_out};
 
@@ -60,9 +60,9 @@ async fn a_friend_sees_only_what_is_shared(pool: MySqlPool) {
 	let seen = next(&mut bobs, |seen| seen.friends.len() == 1).await;
 	assert!(seen.shared.is_empty() && seen.received.is_empty());
 
-	let share = |is_shared| server.client.share(&ada.token, ada.device, bobs_id, is_shared);
-	share(true).await.unwrap();
-	share(true).await.unwrap();
+	let share = |control| server.client.share(&ada.token, ada.device, bobs_id, control);
+	share(Some(Control::ALL)).await.unwrap();
+	share(Some(Control::ALL)).await.unwrap();
 	let seen = next(&mut bobs, |seen| !seen.shared.is_empty()).await;
 	assert_eq!(seen.shared.len(), 1);
 	assert_eq!(
@@ -89,8 +89,8 @@ async fn a_friend_sees_only_what_is_shared(pool: MySqlPool) {
 	drop(adas);
 	next(&mut bobs, |seen| !seen.shared[0].online).await;
 
-	share(false).await.unwrap();
-	share(false).await.unwrap();
+	share(None).await.unwrap();
+	share(None).await.unwrap();
 	next(&mut bobs, |seen| seen.shared.is_empty()).await;
 }
 
@@ -104,7 +104,7 @@ async fn sharing_ends_with_the_friendship_and_the_computer(pool: MySqlPool) {
 	let adas_id = look(&server, &bob).await.friends[0].id;
 	server
 		.client
-		.share(&ada.token, ada.device, bobs_id, true)
+		.share(&ada.token, ada.device, bobs_id, Some(Control::ALL))
 		.await
 		.unwrap();
 	let mut bobs = server.listen(&bob);
@@ -116,7 +116,10 @@ async fn sharing_ends_with_the_friendship_and_the_computer(pool: MySqlPool) {
 	assert!(look(&server, &ada).await.friends.is_empty());
 	refused(server.client.unfriend(&bob.token, adas_id).await, "aren't friends");
 	refused(
-		server.client.share(&ada.token, ada.device, bobs_id, true).await,
+		server
+			.client
+			.share(&ada.token, ada.device, bobs_id, Some(Control::ALL))
+			.await,
 		"only with friends",
 	);
 	befriend(&server, &bob, &ada).await;
@@ -124,7 +127,7 @@ async fn sharing_ends_with_the_friendship_and_the_computer(pool: MySqlPool) {
 
 	server
 		.client
-		.share(&ada.token, ada.device, bobs_id, true)
+		.share(&ada.token, ada.device, bobs_id, Some(Control::ALL))
 		.await
 		.unwrap();
 	next(&mut bobs, |seen| seen.shared.len() == 1).await;
@@ -159,18 +162,18 @@ async fn strangers_cannot_interfere(pool: MySqlPool) {
 		(&ada.token, ada.device, Uuid::new_v4()),
 	] {
 		refused(
-			server.client.share(token, device, friend, true).await,
+			server.client.share(token, device, friend, Some(Control::ALL)).await,
 			"only with friends",
 		);
 	}
 	server
 		.client
-		.share(&ada.token, ada.device, bobs_id, true)
+		.share(&ada.token, ada.device, bobs_id, Some(Control::ALL))
 		.await
 		.unwrap();
 	server
 		.client
-		.share(&eve.token, ada.device, bobs_id, false)
+		.share(&eve.token, ada.device, bobs_id, None)
 		.await
 		.unwrap();
 	assert_eq!(look(&server, &bob).await.shared.len(), 1, "nobody else can stop it");

@@ -22,7 +22,7 @@ pub(super) const PASSWORD: &str = "correct horse";
 
 pub(super) struct Server {
 	pub(super) client: Client,
-	address: String,
+	pub(super) address: String,
 	outbox: Arc<Mutex<Vec<Mail>>>,
 	pub(super) pool: MySqlPool,
 }

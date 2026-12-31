@@ -251,6 +251,39 @@ pub struct Session {
     pub account: Account,
 }
 
+/// What somebody may use on a computer besides looking at it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Control {
+    pub mouse: bool,
+    pub keyboard: bool,
+}
+
+impl Control {
+    pub const ALL: Self = Self {
+        mouse: true,
+        keyboard: true,
+    };
+    pub const NOTHING: Self = Self {
+        mouse: false,
+        keyboard: false,
+    };
+
+    /// Only what both allow.
+    pub fn and(self, other: Self) -> Self {
+        Self {
+            mouse: self.mouse && other.mouse,
+            keyboard: self.keyboard && other.keyboard,
+        }
+    }
+}
+
+/// Before there were limits, everybody could use everything.
+impl Default for Control {
+    fn default() -> Self {
+        Self::ALL
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Device {
     pub id: Uuid,
@@ -267,6 +300,23 @@ pub struct Device {
     pub accepts_sessions: bool,
     /// The friends who may use it, by account.
     pub shared_with: Vec<Uuid>,
+    /// Those of them who may not use everything.
+    #[serde(default)]
+    pub limits: Vec<Limit>,
+}
+
+/// What a friend may use on a shared computer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Limit {
+    /// The friend's account.
+    pub friend: Uuid,
+    pub control: Control,
+}
+
+/// How a computer is shared. Apps before there were limits leave this out.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Share {
+    pub control: Control,
 }
 
 /// A friend's computer that this account may use.
@@ -283,6 +333,9 @@ pub struct SharedDevice {
     /// Whether it can be controlled right now.
     #[serde(default)]
     pub accepts_sessions: bool,
+    /// What the friend lets this account use.
+    #[serde(default)]
+    pub control: Control,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -333,6 +386,8 @@ pub enum ServerMessage {
     Visitor(Visitor),
     /// That computer may no longer use this one. Its session has to end at once.
     Dismiss { device: Uuid },
+    /// What that computer may use here has changed. Only for hosts that know limits.
+    Limit { device: Uuid, control: Control },
     /// One that this version doesn't know yet.
     #[serde(other)]
     Unknown,
@@ -359,6 +414,9 @@ pub struct Hosting {
     pub addresses: Vec<String>,
     /// The computers in a session with it. The server says when one of them may no longer.
     pub visitors: Vec<Uuid>,
+    /// It keeps visitors from using what they may not. Others can't be trusted with somebody who is limited.
+    #[serde(default)]
+    pub knows_limits: bool,
 }
 
 /// Admits one computer to the relay for a day.
@@ -377,6 +435,9 @@ pub struct Visitor {
     pub name: String,
     /// The email address of its account.
     pub owner: String,
+    /// What it may use.
+    #[serde(default)]
+    pub control: Control,
 }
 
 /// How to reach a computer that expects a session.

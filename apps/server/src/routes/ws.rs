@@ -1,6 +1,7 @@
 // The connection every signed-in computer keeps open. It is what makes a computer online, and it brings the
 // account's computers and friends whenever something about them changes.
 
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
@@ -12,7 +13,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::time::interval;
 use tracing::*;
 use uuid::Uuid;
-use zestrel_protocol::{ClientMessage, Hosting, MAX_ADDRESSES, MAX_VISITORS, ServerMessage};
+use zestrel_protocol::{ClientMessage, Control, Hosting, MAX_ADDRESSES, MAX_VISITORS, ServerMessage};
 
 use crate::util::config::RelaySettings;
 use crate::util::limits::client_address;
@@ -111,7 +112,7 @@ async fn serve(
 	let mut ping = interval(PING_EVERY);
 	let mut new_pass = interval(NEW_PASS_EVERY);
 	let mut last_sent = None;
-	let mut visitors = Vec::new();
+	let mut guests = Guests::default();
 	let mut last_heard = Instant::now();
 	loop {
 		tokio::select! {
@@ -149,7 +150,7 @@ async fn serve(
 				if !has_changed {
 					continue;
 				}
-				dismiss(&mut session, pool, signed_in, &visitors).await?;
+				guests.check(&mut session, pool, signed_in).await?;
 				if host_token.is_some() {
 					continue;
 				}
@@ -184,13 +185,13 @@ async fn serve(
 					AggregatedMessage::Close(reason) => return reason,
 					AggregatedMessage::Text(text) => match serde_json::from_str(&text) {
 						Ok(ClientMessage::Hosting(hosting)) if is_sensible(&hosting) => {
-							visitors.clone_from(&hosting.visitors);
+							guests.report(&hosting);
 							online.set_hosting(Some(hosting));
 							// Someone may have lost access while this computer or the server was away.
-							dismiss(&mut session, pool, signed_in, &visitors).await?;
+							guests.check(&mut session, pool, signed_in).await?;
 						}
 						Ok(ClientMessage::NotHosting) => {
-							visitors.clear();
+							guests = Guests::default();
 							online.set_hosting(None);
 						}
 						_ => debug!("ignoring a message from a computer"),
@@ -213,25 +214,45 @@ async fn send(session: &mut actix_ws::Session, message: &ServerMessage) -> Optio
 	session.text(text).await.ok()
 }
 
-/// Ends the sessions of those who may no longer use this computer.
-async fn dismiss(
-	session: &mut actix_ws::Session,
-	pool: &MySqlPool,
-	signed_in: &SignedIn,
-	visitors: &[Uuid],
-) -> Option<()> {
-	for device in visitors {
-		match visits::visitor(pool, *device, signed_in.device_id).await {
-			Ok(Some(_)) => {}
-			Ok(None) => send(session, &ServerMessage::Dismiss { device: *device }).await?,
-			// Connecting again repeats the check.
-			Err(e) => {
-				error!("a visitor could not be checked: {e}");
-				return None;
-			}
+/// Who is in a session with this computer.
+#[derive(Default)]
+struct Guests {
+	/// With what the computer was last told that they may use.
+	devices: HashMap<Uuid, Option<Control>>,
+	knows_limits: bool,
+}
+
+impl Guests {
+	fn report(&mut self, hosting: &Hosting) {
+		self.knows_limits = hosting.knows_limits;
+		self.devices.retain(|device, _| hosting.visitors.contains(device));
+		for device in &hosting.visitors {
+			self.devices.entry(*device).or_default();
 		}
 	}
-	Some(())
+
+	/// Ends the sessions of those who may no longer use this computer, and says what the others may use.
+	async fn check(&mut self, session: &mut actix_ws::Session, pool: &MySqlPool, signed_in: &SignedIn) -> Option<()> {
+		for (device, told) in &mut self.devices {
+			let device = *device;
+			match visits::visitor(pool, device, signed_in.device_id).await {
+				Ok(Some(visitor)) if self.knows_limits => {
+					if told.replace(visitor.control) != Some(visitor.control) {
+						let control = visitor.control;
+						send(session, &ServerMessage::Limit { device, control }).await?;
+					}
+				}
+				Ok(Some(visitor)) if visitor.control == Control::ALL => {}
+				Ok(_) => send(session, &ServerMessage::Dismiss { device }).await?,
+				// Connecting again repeats the check.
+				Err(e) => {
+					error!("a visitor could not be checked: {e}");
+					return None;
+				}
+			}
+		}
+		Some(())
+	}
 }
 
 /// These are passed on to other computers.

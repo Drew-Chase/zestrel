@@ -7,7 +7,7 @@ use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetP
 use zestrel_client::{Live, SecretKey};
 use zestrel_net::Network;
 use zestrel_protocol::Hosting;
-use zestrel_session::{Guest, Host, ThisComputer};
+use zestrel_session::{Guest, Host, Rules, ThisComputer};
 use zestrel_system::{Attention, Kept};
 
 use crate::{app, setup, sign};
@@ -34,7 +34,9 @@ pub fn run() -> Result<()> {
 
 async fn stay(kept: Kept, computer: ThisComputer) -> Result<()> {
     let network = Network::open(SecretKey::from_bytes(&kept.key)).await?;
-    let host = Arc::new(Host::start(network.clone(), Arc::new(computer)));
+    // The settings belong to programs of the user, and those can't tell this one what to do.
+    let (_ruling, rules) = watch::channel(Rules::default());
+    let host = Arc::new(Host::start(network.clone(), Arc::new(computer), rules));
     tokio::spawn(app::talk(host.clone()));
     sign::watch(host.clone())?;
 
@@ -56,6 +58,7 @@ async fn stay(kept: Kept, computer: ThisComputer) -> Result<()> {
                 Some(Live::Visitor(visitor)) if visitor.owner == kept.session.account.email => host.expect(visitor),
                 Some(Live::Visitor(_)) => tracing::warn!("a computer of another account was announced"),
                 Some(Live::Dismiss(device)) => host.dismiss(device),
+                Some(Live::Limit(device, control)) => host.limit(device, control),
                 Some(Live::SignedOut) => {
                     tracing::info!("turned off");
                     host.dismiss_everyone();
@@ -81,6 +84,7 @@ fn describe(addresses: &mut watch::Receiver<Vec<String>>, guests: &mut watch::Re
     Hosting {
         addresses: addresses.borrow_and_update().clone(),
         visitors: guests.borrow_and_update().iter().map(|guest| guest.device).collect(),
+        knows_limits: true,
     }
 }
 

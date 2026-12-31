@@ -9,7 +9,7 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::{HeaderValue, StatusCode, header::AUTHORIZATION};
 use tokio_tungstenite::tungstenite::{Error as SocketError, Message};
 use uuid::Uuid;
-use zestrel_protocol::{ClientMessage, Hosting, Overview, RelayPass, ServerMessage, Visitor};
+use zestrel_protocol::{ClientMessage, Control, Hosting, Overview, RelayPass, ServerMessage, Visitor};
 
 use crate::Client;
 
@@ -31,6 +31,8 @@ pub enum Live {
     Visitor(Visitor),
     /// This computer's session has to end.
     Dismiss(Uuid),
+    /// What this computer may use here has changed.
+    Limit(Uuid, Control),
 }
 
 enum Ended {
@@ -160,6 +162,7 @@ impl Client {
                 Ok(ServerMessage::Relay(pass)) => Live::Relay(pass),
                 Ok(ServerMessage::Visitor(visitor)) => Live::Visitor(visitor),
                 Ok(ServerMessage::Dismiss { device }) => Live::Dismiss(device),
+                Ok(ServerMessage::Limit { device, control }) => Live::Limit(device, control),
                 Ok(ServerMessage::SignedOut) => return Ended::SignedOut,
                 Ok(ServerMessage::Unknown) => continue,
                 Err(error) => {
