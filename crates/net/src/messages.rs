@@ -1,6 +1,7 @@
 //! What a host and a viewer tell each other. Apps of different versions talk to each other, so change these with care.
 
 use serde::{Deserialize, Serialize};
+use zestrel_protocol::Control;
 
 /// From the viewer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -12,13 +13,19 @@ pub enum ToHost {
     Keyframe,
     /// Do what Ctrl+Alt+Del does. Only for hosts that said [`ToViewer::TakesAttention`].
     Attention,
+    /// Sent all the time, because the way is only measured while something is sent. Answered with [`ToViewer::Pong`].
+    Ping { number: u32 },
+    /// What the viewer wants to use. Everything until it says something else.
+    Mode { control: Control },
+    /// Whether to send sound. Not before this. Only for hosts that offered it.
+    Sound { is_wanted: bool },
     /// One that this version doesn't know yet.
     #[serde(other)]
     Unknown,
 }
 
 /// From the host.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ToViewer {
     /// All monitors, and the one that is shown. Sent at first and after each change.
@@ -35,6 +42,31 @@ pub enum ToViewer {
     Still {
         frame: u32,
     },
+    /// What this host can do beyond the first version.
+    Offers {
+        /// [`Input::MoveBy`] works.
+        #[serde(default)]
+        relative_mouse: bool,
+        #[serde(default)]
+        sound: bool,
+    },
+    /// A program took the pointer for itself, like games do. Only relative movement makes sense until it lets go.
+    Lock {
+        is_locked: bool,
+    },
+    /// What the owner lets this viewer use. Everything until the host says something else.
+    Allowed {
+        control: Control,
+    },
+    /// What has to wait because somebody uses the host itself.
+    Paused {
+        control: Control,
+    },
+    Pong {
+        number: u32,
+        #[serde(default)]
+        numbers: Numbers,
+    },
     /// One that this version doesn't know yet.
     #[serde(other)]
     Unknown,
@@ -47,6 +79,18 @@ pub struct Screen {
     pub width: u32,
     pub height: u32,
     pub is_main: bool,
+}
+
+/// How the host is doing. Only for people to look at.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Numbers {
+    /// The name of the graphics card.
+    pub card: String,
+    /// How long it took to encode a picture lately, in milliseconds.
+    pub encode_ms: f32,
+    /// How much video may be sent, in bits per second.
+    pub bits_per_second: u32,
 }
 
 /// What the mouse pointer looks like. The viewer draws it, so it follows the hand at once.
@@ -78,6 +122,12 @@ pub enum Input {
     Move {
         x: u16,
         y: u16,
+    },
+    /// By a distance, as the mouse measured it, to the right and down. For programs that hold on to the pointer. Only for
+    /// hosts that offered it.
+    MoveBy {
+        x: i32,
+        y: i32,
     },
     Button {
         button: MouseButton,

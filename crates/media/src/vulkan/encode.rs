@@ -68,6 +68,11 @@ fn with_profile<T>(use_it: impl FnOnce(&vk::VideoProfileInfoKHR<'_>) -> Result<T
 }
 
 impl Encoder {
+    /// The name of the graphics card.
+    pub fn card(&self) -> &str {
+        &self.gpu.name
+    }
+
     pub fn new(gpu: &Gpu, format: VideoFormat, bits_per_second: u32) -> Result<Self> {
         with_profile(|profile| unsafe { Self::with(gpu, format, bits_per_second, profile) })
     }

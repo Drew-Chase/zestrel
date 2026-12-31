@@ -1,6 +1,8 @@
 //! The mouse, the keyboard and the pointer of Windows.
 
+use std::sync::Arc;
 use std::sync::{Mutex, PoisonError};
+use std::time::Instant;
 
 use windows::Win32::System::Power::{ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -9,6 +11,7 @@ use zestrel_media::{Display, follow_desktop};
 use zestrel_net::{Cursor, MouseButton};
 
 use crate::keys;
+use crate::raw_mouse::{Motion, RawMouse};
 
 /// Marks input that came from another computer, so it isn't sent back there.
 pub const INJECTED: usize = 0x5A45_5354;
@@ -49,6 +52,9 @@ struct Place {
 pub struct Hands {
     /// The monitor that is shown.
     shown: Mutex<Place>,
+    /// Watches the mouse of this computer while somebody is connected.
+    mouse: Mutex<Option<RawMouse>>,
+    last_used: Arc<Mutex<Option<Instant>>>,
 }
 
 impl Hands {
@@ -60,14 +66,38 @@ impl Hands {
             width: display.width,
             height: display.height,
         };
+        let mut mouse = self.mouse.lock().unwrap_or_else(PoisonError::into_inner);
+        if mouse.is_none() {
+            let used = self.last_used.clone();
+            let listener = move |motion: Motion| {
+                if !motion.is_injected {
+                    *used.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+                }
+            };
+            // Without it, both just move the pointer.
+            *mouse = RawMouse::listen(listener)
+                .inspect_err(|error| tracing::warn!("nobody notices the mouse of this computer: {error:#}"))
+                .ok();
+        }
         Ok(())
     }
 
-    pub fn stop(&self) {}
+    pub fn stop(&self) {
+        *self.mouse.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
 
     pub fn point(&self, x: u16, y: u16) {
         let place = *self.shown.lock().unwrap_or_else(PoisonError::into_inner);
         move_to(place, x, y);
+    }
+
+    /// As far as the mouse there moved. Programs that hold on to the pointer read exactly this.
+    pub fn move_by(&self, x: i32, y: i32) {
+        mouse(MOUSEEVENTF_MOVE, x, y, 0);
+    }
+
+    pub fn last_used(&self) -> Option<Instant> {
+        *self.last_used.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn press_button(&self, button: MouseButton, is_down: bool) {
@@ -86,6 +116,18 @@ impl Hands {
     pub fn press_key(&self, key: u16, is_down: bool, _is_repeated: bool) {
         press_key(key, is_down);
     }
+}
+
+/// Whether a program hides the pointer, like games do while the mouse turns the view.
+pub fn is_pointer_held() -> bool {
+    let mut info = CURSORINFO {
+        cbSize: size_of::<CURSORINFO>() as u32,
+        ..Default::default()
+    };
+    // Without a mouse, or after a touch, Windows hides the pointer itself.
+    unsafe { GetCursorInfo(&mut info) }.is_ok()
+        && info.flags.0 & (CURSOR_SHOWING.0 | CURSOR_SUPPRESSED.0) == 0
+        && unsafe { GetSystemMetrics(SM_MOUSEPRESENT) } != 0
 }
 
 pub fn cursor() -> Cursor {
@@ -245,5 +287,57 @@ mod tests {
         assert_eq!(pixel(across(second, all, 65535, 65535)), (-1, 1063));
         assert_eq!(pixel(across(second, all, 32768, 32768)), (-640, 552));
         across(Place::default(), Place::default(), 9, 9);
+    }
+
+    /// Moves the pointer a little and back.
+    #[test]
+    #[ignore = "needs a desktop, and nobody at the mouse"]
+    fn games_are_noticed_and_hear_distances() {
+        use std::sync::mpsc;
+        use std::thread::sleep;
+        use std::time::Duration;
+        use windows::Win32::Foundation::POINT;
+        use windows::core::w;
+
+        let (heard, motions) = mpsc::channel();
+        let _mouse = RawMouse::listen(move |motion| heard.send(motion).unwrap()).unwrap();
+        let hands = Hands::default();
+        // Like a game: a window under the pointer that hides it.
+        let mut place = POINT::default();
+        let window = unsafe {
+            GetCursorPos(&mut place).unwrap();
+            let style = WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
+            let (x, y) = (place.x - 20, place.y - 20);
+            let kind = WS_POPUP | WS_VISIBLE;
+            CreateWindowExW(style, w!("STATIC"), None, kind, x, y, 40, 40, None, None, None, None).unwrap()
+        };
+        let run = |time: Duration| {
+            let start = Instant::now();
+            let mut message = MSG::default();
+            while start.elapsed() < time {
+                while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
+                    unsafe { DispatchMessageW(&message) };
+                }
+                sleep(Duration::from_millis(1));
+            }
+        };
+        unsafe { ShowCursor(false) };
+        for (x, y) in [(3, -2), (-3, 2)] {
+            hands.move_by(x, y);
+            run(Duration::from_millis(100));
+        }
+        let is_held = is_pointer_held();
+        unsafe {
+            ShowCursor(true);
+            DestroyWindow(window).unwrap();
+        }
+        let motions: Vec<_> = motions.try_iter().filter(|motion| motion.is_injected).collect();
+        let expected = [(3, -2), (-3, 2)];
+        assert_eq!(
+            motions.iter().map(|motion| (motion.x, motion.y)).collect::<Vec<_>>(),
+            expected
+        );
+        assert!(is_held);
+        assert!(!is_pointer_held() || unsafe { GetSystemMetrics(SM_MOUSEPRESENT) } == 0);
     }
 }

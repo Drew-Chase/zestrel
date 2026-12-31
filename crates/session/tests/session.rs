@@ -7,9 +7,9 @@ use anyhow::Result;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::time::timeout;
 use uuid::Uuid;
-use zestrel_net::{Cursor, Frame, FrameHeader, Input, Network, SecretKey, ToViewer, send_frame};
-use zestrel_protocol::{RelayPass, Route, Visitor};
-use zestrel_session::{Desk, Ended, Event, Guest, Host, Show, Stage, Visit, Wish};
+use zestrel_net::{Cursor, Frame, FrameHeader, Input, Network, Numbers, SecretKey, ToViewer, send_frame};
+use zestrel_protocol::{Control, RelayPass, Route, Visitor};
+use zestrel_session::{Desk, Ended, Event, Guest, Host, Rules, Show, Stage, Visit, Wish};
 
 const LIMIT: Duration = Duration::from_secs(20);
 
@@ -21,6 +21,10 @@ struct Pretend {
 
 impl Desk for Pretend {
     fn show(&self, stage: Stage) -> Result<()> {
+        stage.report(Numbers {
+            card: "made up".to_owned(),
+            ..Numbers::default()
+        });
         stage.tell(ToViewer::Cursor { cursor: Cursor::Text });
         let mut screen = "first".to_owned();
         for id in 1.. {
@@ -72,6 +76,7 @@ impl Computer {
             key: key.public().to_string(),
             name: "Studio".to_owned(),
             owner: "friend@example.com".to_owned(),
+            control: Control::ALL,
         };
         let network = Network::open_at(key, "127.0.0.1:0".parse().unwrap()).await.unwrap();
         Self { network, visitor }
@@ -135,7 +140,7 @@ async fn becomes(host: &Host, wanted: &[&Visitor]) {
 async fn an_announced_computer_watches_and_controls() {
     let (one, other) = (Computer::new().await, Computer::new().await);
     let desk = Arc::new(Pretend::default());
-    let host = Host::start(one.network.clone(), desk.clone());
+    let host = Host::start(one.network.clone(), desk.clone(), rules());
     let mut watching = other.visit(&one);
     // The server may be slower than the network.
     tokio::time::sleep(Duration::from_millis(700)).await;
@@ -181,7 +186,7 @@ async fn an_announced_computer_watches_and_controls() {
 #[tokio::test(flavor = "multi_thread")]
 async fn one_guest_at_a_time() {
     let (one, other, third) = (Computer::new().await, Computer::new().await, Computer::new().await);
-    let host = Host::start(one.network.clone(), Arc::new(Pretend::default()));
+    let host = Host::start(one.network.clone(), Arc::new(Pretend::default()), rules());
     host.expect(other.visitor.clone());
     let mut watching = other.visit(&one);
     watching.sees("first").await;
@@ -206,4 +211,91 @@ async fn one_guest_at_a_time() {
     last.sees("first").await;
     drop(host);
     assert_eq!(last.end().await, Ended::ByHost);
+}
+
+/// Nobody changes them here.
+fn rules() -> tokio::sync::watch::Receiver<Rules> {
+    tokio::sync::watch::channel(Rules::default()).1
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn viewers_do_only_what_they_may() {
+    let (one, mut other) = (Computer::new().await, Computer::new().await);
+    let mouse = Control {
+        mouse: true,
+        keyboard: false,
+    };
+    other.visitor.control = mouse;
+    let desk = Arc::new(Pretend::default());
+    let host = Host::start(one.network.clone(), desk.clone(), rules());
+    host.expect(other.visitor.clone());
+    let mut watching = other.visit(&one);
+    watching.sees("first").await;
+
+    let key = |key| Input::Key { key, is_down: true };
+    let place = |x| Input::Move { x, y: 0 };
+    let does = async |input| {
+        let done = async {
+            while !desk.inputs.lock().unwrap().contains(&input) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        timeout(LIMIT, done).await.expect("that was never done");
+    };
+    // The viewer is a changed program that asks for more than it was given.
+    watching.visit.use_only(Control::ALL);
+    watching.visit.act(key(4));
+    watching.visit.act(place(1));
+    does(place(1)).await;
+    assert!(!desk.inputs.lock().unwrap().contains(&key(4)));
+
+    host.limit(other.visitor.device, Control::ALL);
+    watching.visit.act(key(5));
+    does(key(5)).await;
+    let before = desk.inputs.lock().unwrap().len();
+
+    // What is held is let go at once, without waiting for the viewer.
+    host.limit(other.visitor.device, Control::NOTHING);
+    let released = async {
+        while !desk.inputs.lock().unwrap()[before..].contains(&Input::ReleaseAll) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    timeout(LIMIT, released).await.unwrap();
+    let mut allowed = Vec::new();
+    while allowed.last() != Some(&Control::NOTHING) {
+        if let Event::Allowed(control) = timeout(LIMIT, watching.events.recv()).await.unwrap().unwrap() {
+            allowed.push(control);
+        }
+    }
+    assert_eq!(allowed, [mouse, Control::ALL, Control::NOTHING]);
+    for input in [place(2), key(6), Input::MoveBy { x: 1, y: 1 }] {
+        watching.visit.act(input);
+    }
+    watching.sees("first").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let after = desk.inputs.lock().unwrap()[before..].to_vec();
+    let is_pressing = |input: &&Input| !matches!(input, Input::ReleaseAll | Input::StillHeld);
+    assert_eq!(after.iter().filter(is_pressing).count(), 0, "{after:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_way_is_measured_while_nothing_moves() {
+    let (one, other) = (Computer::new().await, Computer::new().await);
+    let host = Host::start(one.network.clone(), Arc::new(Pretend::default()), rules());
+    host.expect(other.visitor.clone());
+    let mut watching = other.visit(&one);
+    watching.sees("first").await;
+    let answered = async {
+        while watching.visit.info().is_none_or(|info| info.host.card != "made up") {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    timeout(LIMIT, answered).await.unwrap();
+    let info = watching.visit.info().unwrap();
+    assert!(
+        info.pictures > 0 && info.received > 0 && info.size == (64, 64),
+        "{info:?}"
+    );
+    assert!(info.round_trip < Duration::from_millis(50), "{info:?}");
 }

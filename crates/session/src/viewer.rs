@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, OnceLock, mpsc};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -11,10 +11,10 @@ use tokio::sync::mpsc as queue;
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 use zestrel_net::{
-    Assembler, Connection, Cursor, Frame, Input, Network, RecvStream, Screen, SendStream, ToHost, ToViewer, close,
-    link, read_message, write_message,
+    Assembler, Connection, Cursor, Frame, Input, Network, Numbers as HostNumbers, RecvStream, Screen, SendStream,
+    ToHost, ToViewer, close, link, read_message, write_message,
 };
-use zestrel_protocol::Route;
+use zestrel_protocol::{Control, Route};
 
 /// Pictures that wait for the decoder. With more it's too slow, and starting over helps.
 const MOST_WAITING: usize = 8;
@@ -25,6 +25,8 @@ const GREETING_LIMIT: Duration = Duration::from_secs(10);
 
 /// How often the host hears that keys are still held.
 const REMINDER: Duration = Duration::from_millis(50);
+/// The way there is only measured while something is sent.
+const PING_EVERY: Duration = Duration::from_millis(500);
 
 /// Decodes and shows pictures. Made and used on a thread of its own.
 pub trait Show {
@@ -34,6 +36,11 @@ pub trait Show {
 
     /// Draws the last picture again, because the window changed.
     fn again(&mut self) {}
+
+    /// The name of the graphics card, for people to look at.
+    fn card(&self) -> String {
+        String::new()
+    }
 }
 
 enum Work {
@@ -52,6 +59,17 @@ pub enum Event {
     Cursor(Cursor),
     /// [`Visit::ask_attention`] works.
     TakesAttention,
+    /// What the other computer can do beyond the first version.
+    Offers {
+        relative_mouse: bool,
+        sound: bool,
+    },
+    /// Whether a program there holds on to the pointer.
+    Lock(bool),
+    /// What the owner lets this computer use.
+    Allowed(Control),
+    /// What nobody needs there right now. The rest has to wait.
+    Paused(Control),
     /// The last event.
     Ended(Ended),
 }
@@ -72,6 +90,33 @@ pub enum Ended {
     Lost,
 }
 
+/// How a session is going. What is counted, is counted from its start.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Info {
+    /// How long a packet takes there and back.
+    pub round_trip: Duration,
+    pub is_relayed: bool,
+    /// Bytes on the network, with everything around the video.
+    pub sent: u64,
+    pub received: u64,
+    /// Pictures that were shown.
+    pub pictures: u64,
+    /// Pictures that could not be decoded.
+    pub unusable: u64,
+    /// Pictures that lost packets and were restored.
+    pub repaired: u32,
+    /// The share of this computer's packets that got lost, from 0 to 1.
+    pub loss: f64,
+    /// The width and height of the video.
+    pub size: (u16, u16),
+    /// How long it took to decode and show a picture lately, in milliseconds.
+    pub show_ms: f32,
+    /// The graphics card of this computer.
+    pub card: String,
+    /// Empty for older hosts.
+    pub host: HostNumbers,
+}
+
 /// A session with another computer. Ends when it is dropped.
 pub struct Visit {
     wishes: queue::UnboundedSender<ToHost>,
@@ -79,6 +124,13 @@ pub struct Visit {
     task: JoinHandle<()>,
     connection: Arc<OnceLock<Connection>>,
     work: mpsc::SyncSender<Work>,
+    info: Shared,
+}
+
+type Shared = Arc<Mutex<Info>>;
+
+fn lock(info: &Shared) -> MutexGuard<'_, Info> {
+    info.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Visit {
@@ -95,6 +147,8 @@ impl Visit {
         let work_for_visit = work.clone();
         let connection = Arc::<OnceLock<Connection>>::default();
         let (asking, known) = (wishes.clone(), connection.clone());
+        let info = Shared::default();
+        let info_for_visit = info.clone();
         let task = tokio::spawn(async move {
             let ended = match network.connect(&route).await {
                 Ok(connection) => {
@@ -103,6 +157,7 @@ impl Visit {
                         connection,
                         events: events.clone(),
                         asking,
+                        info,
                     };
                     watch.run(open, (work, waiting), to_ask, to_do).await
                 }
@@ -119,6 +174,7 @@ impl Visit {
             task,
             connection,
             work: work_for_visit,
+            info: info_for_visit,
         }
     }
 
@@ -129,6 +185,11 @@ impl Visit {
     /// Presses Ctrl+Alt+Del there.
     pub fn ask_attention(&self) {
         let _ = self.wishes.send(ToHost::Attention);
+    }
+
+    /// Asks to use no more than this.
+    pub fn use_only(&self, control: Control) {
+        let _ = self.wishes.send(ToHost::Mode { control });
     }
 
     pub fn act(&self, input: Input) {
@@ -146,10 +207,19 @@ impl Visit {
         let _ = self.work.try_send(Work::Again);
     }
 
-    /// How long a packet takes there and back, and whether it goes through the relay.
-    pub fn quality(&self) -> Option<(Duration, bool)> {
-        let link = link(self.connection.get()?)?;
-        Some((link.round_trip, link.is_relayed))
+    /// `None` while there is no way to the other computer.
+    pub fn info(&self) -> Option<Info> {
+        let connection = self.connection.get()?;
+        let link = link(connection)?;
+        let network = connection.stats();
+        Some(Info {
+            round_trip: link.round_trip,
+            is_relayed: link.is_relayed,
+            loss: link.loss,
+            sent: network.udp_tx.bytes,
+            received: network.udp_rx.bytes,
+            ..lock(&self.info).clone()
+        })
     }
 }
 
@@ -175,6 +245,7 @@ struct Watch {
     connection: Connection,
     events: queue::UnboundedSender<Event>,
     asking: queue::UnboundedSender<ToHost>,
+    info: Shared,
 }
 
 impl Watch {
@@ -187,11 +258,11 @@ impl Watch {
     ) -> Ended {
         let connection = &self.connection;
         let last_good = Arc::<AtomicU32>::default();
-        let (good, asking) = (last_good.clone(), self.asking.clone());
+        let (good, asking, info) = (last_good.clone(), self.asking.clone(), self.info.clone());
         // Ends when the visit is dropped.
         let (failed, has_failed) = tokio::sync::oneshot::channel();
         let shown = thread::Builder::new().name("video".to_owned()).spawn(move || {
-            if let Err(error) = show_all(open, &waiting, &good, &asking) {
+            if let Err(error) = show_all(open, &waiting, &good, &asking, &info) {
                 tracing::error!("videos can't be shown: {error:#}");
                 let _ = failed.send(());
             }
@@ -217,7 +288,8 @@ impl Watch {
                 result = ask(control, to_ask) => result,
                 result = act(input, to_do) => result,
                 result = self.listen(listening, &last_good) => result,
-                result = watch(connection, frames) => result,
+                result = watch(connection, frames, &self.info) => result,
+                result = ping(&self.asking) => result,
                 reason = connection.closed() => Err(reason.into()),
             }
         };
@@ -239,6 +311,14 @@ impl Watch {
                 ToViewer::Screens { screens, shown } => Event::Screens { screens, shown },
                 ToViewer::Cursor { cursor } => Event::Cursor(cursor),
                 ToViewer::TakesAttention => Event::TakesAttention,
+                ToViewer::Offers { relative_mouse, sound } => Event::Offers { relative_mouse, sound },
+                ToViewer::Lock { is_locked } => Event::Lock(is_locked),
+                ToViewer::Allowed { control } => Event::Allowed(control),
+                ToViewer::Paused { control } => Event::Paused(control),
+                ToViewer::Pong { numbers, .. } => {
+                    lock(&self.info).host = numbers;
+                    continue;
+                }
                 ToViewer::Still { frame } => {
                     let (last_good, asking) = (last_good.clone(), self.asking.clone());
                     tokio::spawn(async move {
@@ -263,6 +343,14 @@ async fn ask(mut stream: SendStream, mut wishes: queue::UnboundedReceiver<ToHost
     Ok(())
 }
 
+async fn ping(asking: &queue::UnboundedSender<ToHost>) -> Result<()> {
+    for number in 0.. {
+        asking.send(ToHost::Ping { number })?;
+        sleep(PING_EVERY).await;
+    }
+    Ok(())
+}
+
 async fn act(mut stream: SendStream, mut inputs: queue::UnboundedReceiver<Input>) -> Result<()> {
     let mut waiting = Vec::new();
     let mut held = BTreeSet::new();
@@ -280,31 +368,40 @@ async fn act(mut stream: SendStream, mut inputs: queue::UnboundedReceiver<Input>
         if count == 0 {
             return Ok(());
         }
-        for (index, input) in waiting.iter().enumerate() {
-            match *input {
+        for input in newest(&waiting) {
+            match input {
                 Input::Key { key, is_down: true } => drop(held.insert(key)),
                 Input::Key { key, is_down: false } => drop(held.remove(&key)),
                 Input::ReleaseAll => held.clear(),
                 _ => {}
             }
-            // After a pause of the network, only the newest place of the pointer matters.
-            let is_old = matches!(
-                (input, waiting.get(index + 1)),
-                (Input::Move { .. }, Some(Input::Move { .. }))
-            );
-            if !is_old {
-                write_message(&mut stream, input).await?;
-            }
+            write_message(&mut stream, &input).await?;
         }
         waiting.clear();
     }
 }
 
-async fn watch(connection: &Connection, frames: mpsc::SyncSender<Work>) -> Result<()> {
+/// After a pause of the network, only the newest place of the pointer matters. Distances add up instead.
+fn newest(waiting: &[Input]) -> Vec<Input> {
+    let mut result: Vec<Input> = Vec::with_capacity(waiting.len());
+    for input in waiting {
+        match (result.last_mut(), *input) {
+            (Some(last @ Input::Move { .. }), new @ Input::Move { .. }) => *last = new,
+            (Some(Input::MoveBy { x, y }), Input::MoveBy { x: more_x, y: more_y }) => {
+                (*x, *y) = (x.saturating_add(more_x), y.saturating_add(more_y));
+            }
+            (_, new) => result.push(new),
+        }
+    }
+    result
+}
+
+async fn watch(connection: &Connection, frames: mpsc::SyncSender<Work>, info: &Shared) -> Result<()> {
     let mut assembler = Assembler::default();
     loop {
         let packet = connection.read_datagram().await?;
         if let Some(frame) = assembler.add(packet) {
+            lock(info).repaired = assembler.repaired();
             // A missing one is noticed by the decoder, which then asks for a keyframe.
             let _ = frames.try_send(Work::Show(frame));
         }
@@ -316,8 +413,10 @@ fn show_all<S: Show>(
     waiting: &mpsc::Receiver<Work>,
     last_good: &AtomicU32,
     asking: &queue::UnboundedSender<ToHost>,
+    info: &Shared,
 ) -> Result<()> {
     let mut show = open()?;
+    lock(info).card = show.card();
     let mut numbers = Numbers::new();
     let mut asked: Option<Instant> = None;
     let mut next = waiting.recv().ok();
@@ -331,6 +430,15 @@ fn show_all<S: Show>(
         let start = Instant::now();
         let result = show.show(&frame, matches!(newer, Some(Work::Show(_))));
         numbers.add(&frame, start.elapsed(), result.is_ok());
+        {
+            let mut info = lock(info);
+            info.size = (frame.header.width, frame.header.height);
+            match result.is_ok() {
+                true => info.pictures += 1,
+                false => info.unusable += 1,
+            }
+            info.show_ms += (start.elapsed().as_secs_f32() * 1000. - info.show_ms) * 0.1;
+        }
         match result {
             Ok(()) => last_good.store(frame.header.id, Ordering::Relaxed),
             Err(error) => {
@@ -397,5 +505,33 @@ fn why(connection: &Connection) -> Ended {
         Ok(close::ENDED_BY_HOST | close::DONE) => Ended::ByHost,
         Ok(close::FAILED) => Ended::HostFailed,
         _ => Ended::Lost,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_movement_gets_lost_after_a_pause() {
+        let (place, distance) = (|x| Input::Move { x, y: 0 }, |x| Input::MoveBy { x, y: -x });
+        let key = Input::Key { key: 4, is_down: true };
+        let waiting = [
+            place(1),
+            place(2),
+            distance(3),
+            distance(-5),
+            key,
+            distance(7),
+            place(8),
+        ];
+        assert_eq!(newest(&waiting), [place(2), distance(-2), key, distance(7), place(8)]);
+        assert_eq!(
+            newest(&[distance(i32::MAX), distance(1)])[0],
+            Input::MoveBy {
+                x: i32::MAX,
+                y: i32::MIN
+            }
+        );
     }
 }

@@ -7,11 +7,14 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use zestrel_media::{Capture, Changes, Display, Encoder, Gpu, Image, VideoFormat, displays};
-use zestrel_net::{Cursor, FrameHeader, Input, Screen, ToViewer, link, send_frame, waiting};
+use zestrel_net::{Cursor, FrameHeader, Input, Numbers, Screen, ToViewer, link, send_frame, waiting};
+use zestrel_protocol::Control;
 
 use crate::held::Held;
 use crate::host::{Desk, Stage, Wish};
 
+#[cfg(target_os = "linux")]
+mod hyprland;
 #[cfg_attr(windows, path = "windows.rs")]
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 mod system;
@@ -37,6 +40,10 @@ const KEYFRAME_EXTRA: f64 = 0.3;
 const RETRY_AFTER: Duration = Duration::from_millis(250);
 /// Video that waits to be sent. More is late when it arrives.
 const LONGEST_QUEUE: f64 = 0.04;
+/// No mouse moves that far at once.
+const FAR: i32 = 32_767;
+/// Programs hide the pointer for a moment for many reasons. After this long they hold on to it.
+const HOLDS_ON_AFTER: Duration = Duration::from_millis(150);
 
 /// The computer that this program runs on.
 pub struct ThisComputer {
@@ -68,6 +75,21 @@ impl ThisComputer {
     }
 }
 
+impl ThisComputer {
+    fn let_go(&self, held: &mut Held, what: Control) {
+        if what.keyboard {
+            for key in held.release_keys() {
+                self.hands.press_key(key, false, false);
+            }
+        }
+        if what.mouse {
+            for button in held.release_buttons() {
+                self.hands.press_button(button, false);
+            }
+        }
+    }
+}
+
 impl Desk for ThisComputer {
     fn show(&self, stage: Stage) -> Result<()> {
         let _awake = Awake::new();
@@ -76,6 +98,9 @@ impl Desk for ThisComputer {
             chosen: None,
             next_frame: 1,
             cursor: None,
+            held_since: None,
+            is_locked: false,
+            encode_ms: 0.,
             was_shown: false,
         };
         let _hands = Letting(self);
@@ -103,6 +128,7 @@ impl Desk for ThisComputer {
         held.hear(Instant::now());
         match input {
             Input::Move { x, y } => self.hands.point(x, y),
+            Input::MoveBy { x, y } => self.hands.move_by(x.clamp(-FAR, FAR), y.clamp(-FAR, FAR)),
             Input::Button { button, is_down } => {
                 held.buttons.retain(|held| *held != button);
                 if is_down {
@@ -121,15 +147,22 @@ impl Desk for ThisComputer {
                     self.hands.press_key(key, true, false);
                 }
             }
-            Input::ReleaseAll => {
-                let (keys, buttons) = held.release_all();
-                keys.into_iter().for_each(|key| self.hands.press_key(key, false, false));
-                buttons
-                    .into_iter()
-                    .for_each(|button| self.hands.press_button(button, false));
-            }
+            Input::ReleaseAll => self.let_go(&mut held, Control::ALL),
             Input::Unknown => {}
         }
+    }
+
+    fn take_away(&self, what: Control) {
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        self.let_go(&mut held, what);
+    }
+
+    fn last_used(&self) -> Option<Instant> {
+        self.hands.last_used()
+    }
+
+    fn takes_relative_mouse(&self) -> bool {
+        true
     }
 
     fn miss_viewer(&self) {
@@ -165,6 +198,10 @@ struct Showing {
     chosen: Option<String>,
     next_frame: u32,
     cursor: Option<Cursor>,
+    /// Since when a program holds on to the pointer, and whether the viewer knows.
+    held_since: Option<Instant>,
+    is_locked: bool,
+    encode_ms: f32,
     was_shown: bool,
 }
 
@@ -276,7 +313,14 @@ impl Showing {
         let extra = (link.loss * 2. + 0.05).min(0.4);
         let extra = if keyframe { extra.max(KEYFRAME_EXTRA) } else { extra };
         encoder.set_bits_per_second((f64::from(link.bits_per_second) * 0.9 / (1. + extra)) as u32);
+        let start = Instant::now();
         let data = encoder.encode(picture, changes, keyframe)?;
+        self.encode_ms += (start.elapsed().as_secs_f32() * 1000. - self.encode_ms) * 0.1;
+        self.stage.report(Numbers {
+            card: encoder.card().to_owned(),
+            encode_ms: self.encode_ms,
+            bits_per_second: link.bits_per_second,
+        });
         let format = encoder.format();
         let header = FrameHeader {
             id: self.next_frame,
@@ -297,6 +341,14 @@ impl Showing {
         if self.cursor != Some(cursor) {
             self.cursor = Some(cursor);
             self.stage.tell(ToViewer::Cursor { cursor });
+        }
+        match system::is_pointer_held() {
+            true => drop(self.held_since.get_or_insert_with(Instant::now)),
+            false => self.held_since = None,
+        }
+        let is_locked = self.held_since.is_some_and(|since| since.elapsed() >= HOLDS_ON_AFTER);
+        if std::mem::replace(&mut self.is_locked, is_locked) != is_locked {
+            self.stage.tell(ToViewer::Lock { is_locked });
         }
     }
 }

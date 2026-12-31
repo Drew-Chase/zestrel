@@ -18,7 +18,10 @@ uuid.workspace = true
 zestrel_media.workspace = true
 windows = { version = "0.62", features = [
     "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
     "Win32_System_Power",
+    "Win32_UI_Input",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
@@ -28,6 +31,8 @@ zestrel_media.workspace = true
 wayland-client = "0.31"
 wayland-protocols-misc = { version = "0.3", features = ["client"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+serde.workspace = true
+serde_json.workspace = true
 xkbcommon = "0.8"
 zbus = "5"
 

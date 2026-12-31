@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::fs::FileExt;
-use std::sync::{Mutex, PoisonError};
-use std::time::Instant;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
@@ -24,7 +24,9 @@ use xkbcommon::xkb;
 use zestrel_media::Display;
 use zestrel_net::{Cursor, MouseButton};
 
+use super::hyprland::Hyprland;
 use crate::keys;
+use crate::tracking::Tracking;
 
 /// Programs do that themselves while a key is down.
 pub const REPEATS_KEYS: bool = true;
@@ -78,24 +80,75 @@ pub fn cursor() -> Cursor {
     Cursor::Arrow
 }
 
+/// Wayland doesn't tell that either.
+pub fn is_pointer_held() -> bool {
+    false
+}
+
+/// How often the desktop is asked where the pointer is.
+const LOOK_EVERY: Duration = Duration::from_millis(100);
+
 /// Uses the mouse and the keyboard.
 #[derive(Default)]
-pub struct Hands(Mutex<Option<Devices>>);
+pub struct Hands {
+    devices: Mutex<Option<Devices>>,
+    /// Finds out whether somebody else moves the pointer, on desktops that say where it is.
+    watch: Mutex<Option<Arc<Watch>>>,
+}
+
+struct Watch {
+    desktop: Hyprland,
+    tracking: Mutex<Tracking>,
+}
+
+impl Watch {
+    fn tracking(&self) -> MutexGuard<'_, Tracking> {
+        self.tracking.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Goes on until nobody else has this any more.
+    fn start(desktop: Hyprland) -> Option<Arc<Self>> {
+        let new = Arc::new(Self {
+            desktop,
+            tracking: Mutex::default(),
+        });
+        let watched = Arc::downgrade(&new);
+        let follow = move || {
+            while let Some(watch) = watched.upgrade() {
+                match watch.desktop.pointer() {
+                    Ok(place) => watch.tracking().see(place, Instant::now()),
+                    Err(error) => tracing::debug!("nobody knows where the pointer is: {error:#}"),
+                }
+                drop(watch);
+                std::thread::sleep(LOOK_EVERY);
+            }
+        };
+        let thread = std::thread::Builder::new().name("pointer".to_owned()).spawn(follow);
+        thread.is_ok().then_some(new)
+    }
+}
 
 impl Hands {
     /// From now on the pointer moves on this monitor.
     pub fn start(&self, display: &Display) -> Result<()> {
         let devices = Devices::new(&display.name)?;
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(devices);
+        *self.devices.lock().unwrap_or_else(PoisonError::into_inner) = Some(devices);
+        let watch = Hyprland::find(&display.name).and_then(Watch::start);
+        *self.watch.lock().unwrap_or_else(PoisonError::into_inner) = watch;
         Ok(())
     }
 
     pub fn stop(&self) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        *self.devices.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        *self.watch.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    fn watch(&self) -> Option<Arc<Watch>> {
+        self.watch.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     fn with(&self, act: impl FnOnce(&mut Devices)) {
-        let mut devices = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut devices = self.devices.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(found) = devices.as_mut() {
             act(found);
             if let Err(error) = found.send() {
@@ -106,11 +159,28 @@ impl Hands {
     }
 
     pub fn point(&self, x: u16, y: u16) {
+        if let Some(watch) = self.watch() {
+            watch.tracking().put(watch.desktop.across(x, y), Instant::now());
+        }
         self.with(|devices| {
             let (pointer, all) = (&devices.pointer, u32::from(u16::MAX) + 1);
             pointer.motion_absolute(devices.now(), x.into(), y.into(), all, all);
             pointer.frame();
         });
+    }
+
+    pub fn move_by(&self, x: i32, y: i32) {
+        if let Some(watch) = self.watch() {
+            watch.tracking().moved(Instant::now());
+        }
+        self.with(|devices| {
+            devices.pointer.motion(devices.now(), x.into(), y.into());
+            devices.pointer.frame();
+        });
+    }
+
+    pub fn last_used(&self) -> Option<Instant> {
+        self.watch()?.tracking().last_used()
     }
 
     pub fn press_button(&self, button: MouseButton, is_down: bool) {

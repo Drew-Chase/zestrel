@@ -12,11 +12,13 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use uuid::Uuid;
 use zestrel_net::{
-    Connection, Incoming, Input, Network, RecvStream, SendStream, ToHost, ToViewer, close, read_message, write_message,
+    Connection, Incoming, Input, Network, Numbers, RecvStream, SendStream, ToHost, ToViewer, close, read_message,
+    write_message,
 };
-use zestrel_protocol::Visitor;
+use zestrel_protocol::{Control, Visitor};
 
-use crate::guests::{Entry, Guest, Guests};
+use crate::gate::{Gate, Rules, closed, lets_through};
+use crate::guests::{Admitted, Entry, Guest, Guests};
 
 /// The announcement comes through the server, and may be slower than the computer itself.
 const ANNOUNCEMENT_LIMIT: Duration = Duration::from_secs(5);
@@ -28,6 +30,10 @@ const MOST_INPUT: usize = 256;
 /// Programs repeat a held key after 250 ms at the earliest. Until then a silent viewer has to be noticed.
 const SILENCE: Duration = Duration::from_millis(200);
 const MOST_WISHES: usize = 64;
+/// How often somebody at this computer is looked for.
+const LOOK_EVERY: Duration = Duration::from_millis(100);
+/// Viewers ask twice a second. More often is nonsense.
+const PONG_PAUSE: Duration = Duration::from_millis(100);
 
 /// The screen and the input of a computer.
 pub trait Desk: Send + Sync + 'static {
@@ -40,6 +46,21 @@ pub trait Desk: Send + Sync + 'static {
 
     /// Nothing came from the viewer for a moment, and nobody knows whether keys are still held. On the thread of `act`.
     fn miss_viewer(&self) {}
+
+    /// The viewer may no longer use this. Lets go of what it holds there. On the thread of `act`.
+    fn take_away(&self, _: Control) {
+        self.act(Input::ReleaseAll);
+    }
+
+    /// When somebody last moved the mouse of this computer itself.
+    fn last_used(&self) -> Option<Instant> {
+        None
+    }
+
+    /// Whether [`Input::MoveBy`] works.
+    fn takes_relative_mouse(&self) -> bool {
+        false
+    }
 }
 
 /// What the viewer wants from the screen.
@@ -55,9 +76,15 @@ pub struct Stage {
     pub connection: Connection,
     messages: queue::UnboundedSender<ToViewer>,
     wishes: mpsc::Receiver<Wish>,
+    numbers: Arc<Mutex<Numbers>>,
 }
 
 impl Stage {
+    /// How it goes, for viewers who want to know.
+    pub fn report(&self, numbers: Numbers) {
+        *lock(&self.numbers) = numbers;
+    }
+
     pub fn is_over(&self) -> bool {
         self.connection.close_reason().is_some()
     }
@@ -74,7 +101,12 @@ impl Stage {
     }
 }
 
+fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 struct Shared {
+    rules: watch::Receiver<Rules>,
     guests: Mutex<Guests>,
     announced: Notify,
     list: watch::Sender<Vec<Guest>>,
@@ -84,7 +116,7 @@ struct Shared {
 
 impl Shared {
     fn guests(&self) -> MutexGuard<'_, Guests> {
-        self.guests.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.guests)
     }
 
     fn update_list(&self) {
@@ -105,8 +137,9 @@ pub struct Host {
 
 impl Host {
     /// Needs a Tokio runtime.
-    pub fn start(network: Network, desk: Arc<dyn Desk>) -> Self {
+    pub fn start(network: Network, desk: Arc<dyn Desk>, rules: watch::Receiver<Rules>) -> Self {
         let shared = Arc::new(Shared {
+            rules,
             guests: Mutex::default(),
             announced: Notify::new(),
             list: watch::Sender::default(),
@@ -125,7 +158,9 @@ impl Host {
                     let admitted = admit(&shared, incoming).await;
                     drop(place);
                     match admitted {
-                        Ok(Some((guest, connection))) => receive(&shared, desk, guest, connection).await,
+                        Ok(Some((guest, limit, connection))) => {
+                            receive(&shared, desk, (guest, limit), connection).await
+                        }
                         Ok(None) => {}
                         Err(error) => tracing::debug!("a computer didn't get in: {error:#}"),
                     }
@@ -139,6 +174,12 @@ impl Host {
     pub fn expect(&self, visitor: Visitor) {
         self.shared.guests().expect(visitor, Instant::now());
         self.shared.announced.notify_waiters();
+    }
+
+    /// Changes what this computer may use here, at once.
+    pub fn limit(&self, device: Uuid, control: Control) {
+        self.shared.guests().limit(device, control);
+        self.shared.update_list();
     }
 
     /// This computer may no longer be here.
@@ -170,7 +211,9 @@ fn end(connection: Option<Connection>) {
     }
 }
 
-async fn admit(shared: &Shared, incoming: Incoming) -> Result<Option<(Guest, Connection)>> {
+type Limit = watch::Receiver<Control>;
+
+async fn admit(shared: &Shared, incoming: Incoming) -> Result<Option<(Guest, Limit, Connection)>> {
     let connection = timeout(GREETING_LIMIT, incoming).await.context("too slow")??;
     // Whoever connected has proven to hold this key.
     let key = HEXLOWER.encode(connection.remote_id().as_bytes());
@@ -180,13 +223,13 @@ async fn admit(shared: &Shared, incoming: Incoming) -> Result<Option<(Guest, Con
             tokio::pin!(announced);
             // From here on no announcement is missed.
             announced.as_mut().enable();
-            if let Some(entry) = shared.guests().enter(&key, &connection, Instant::now()) {
-                return entry;
+            if let Some(admitted) = shared.guests().enter(&key, &connection, Instant::now()) {
+                return admitted;
             }
             announced.await;
         }
     };
-    let Ok((guest, entry)) = timeout(ANNOUNCEMENT_LIMIT, expected).await else {
+    let Ok(Admitted { guest, limit, entry }) = timeout(ANNOUNCEMENT_LIMIT, expected).await else {
         connection.close(close::NOT_EXPECTED.into(), b"");
         return Ok(None);
     };
@@ -198,15 +241,15 @@ async fn admit(shared: &Shared, incoming: Incoming) -> Result<Option<(Guest, Con
             return Ok(None);
         }
     }
-    Ok(Some((guest, connection)))
+    Ok(Some((guest, limit, connection)))
 }
 
-async fn receive(shared: &Shared, desk: Arc<dyn Desk>, guest: Guest, connection: Connection) {
+async fn receive(shared: &Shared, desk: Arc<dyn Desk>, (guest, limit): (Guest, Limit), connection: Connection) {
     tracing::info!("{} is connected", guest.name);
     shared.update_list();
     {
         let _desk = shared.desk.lock().await;
-        if let Err(error) = run(desk, &connection).await {
+        if let Err(error) = run(desk, Gate::new(limit.clone(), shared.rules.clone()), limit, &connection).await {
             tracing::debug!("the session ended: {error:#}");
         }
     }
@@ -217,7 +260,16 @@ async fn receive(shared: &Shared, desk: Arc<dyn Desk>, guest: Guest, connection:
     tracing::info!("{} is gone", guest.name);
 }
 
-async fn run(desk: Arc<dyn Desk>, connection: &Connection) -> Result<()> {
+/// What the input thread has to deal with.
+enum Action {
+    Do(Input),
+    /// Nothing came from the viewer for a moment.
+    Silence,
+    /// What it may do is perhaps not the same any more.
+    Look,
+}
+
+async fn run(desk: Arc<dyn Desk>, gate: Gate, limit: Limit, connection: &Connection) -> Result<()> {
     // The viewer opens both, and says something on each at once.
     let streams = async {
         let (sender, receiver) = connection.accept_bi().await?;
@@ -227,10 +279,18 @@ async fn run(desk: Arc<dyn Desk>, connection: &Connection) -> Result<()> {
     let (sender, receiver, input) = timeout(GREETING_LIMIT, streams).await.context("too slow")??;
     let (messages, to_send) = queue::unbounded_channel();
     let (wishing, wishes) = mpsc::sync_channel(MOST_WISHES);
+    let gate = Arc::new(Mutex::new(gate));
+    let numbers = Arc::<Mutex<Numbers>>::default();
+    let _ = messages.send(ToViewer::Offers {
+        relative_mouse: desk.takes_relative_mouse(),
+        sound: false,
+    });
+    let answers = messages.clone();
     let stage = Stage {
         connection: connection.clone(),
         messages,
         wishes,
+        numbers: numbers.clone(),
     };
     let screen = desk.clone();
     let on_failure = connection.clone();
@@ -243,11 +303,20 @@ async fn run(desk: Arc<dyn Desk>, connection: &Connection) -> Result<()> {
         }
     })?;
     let (acting, mut actions) = queue::channel(MOST_INPUT);
+    let (watched, open) = (desk.clone(), gate.clone());
     let hands = thread::Builder::new().name("input".to_owned()).spawn(move || {
+        let mut before = Control::ALL;
         while let Some(action) = actions.blocking_recv() {
+            let now = lock(&open).open(desk.last_used(), Instant::now());
+            let taken = closed(before, now);
+            if taken != Control::NOTHING {
+                desk.take_away(taken);
+            }
+            before = now;
             match action {
-                Some(input) => desk.act(input),
-                None => desk.miss_viewer(),
+                Action::Do(input) if lets_through(now, &input) => desk.act(input),
+                Action::Silence => desk.miss_viewer(),
+                Action::Do(_) | Action::Look => {}
             }
         }
         desk.act(Input::ReleaseAll);
@@ -255,8 +324,9 @@ async fn run(desk: Arc<dyn Desk>, connection: &Connection) -> Result<()> {
     // A session is over as soon as one of these is.
     let result = tokio::select! {
         result = send(sender, to_send) => result,
-        result = read_wishes(receiver, wishing) => result,
-        result = read_input(input, acting) => result,
+        result = read_wishes(receiver, wishing, &gate, (&answers, &numbers)) => result,
+        result = read_input(input, acting.clone()) => result,
+        result = keep_looking(&*watched, &gate, limit, &answers, acting) => result,
         reason = connection.closed() => Err(reason.into()),
     };
     connection.close(close::DONE.into(), b"");
@@ -277,21 +347,72 @@ async fn send(mut stream: SendStream, mut messages: queue::UnboundedReceiver<ToV
     std::future::pending().await
 }
 
-async fn read_wishes(mut stream: RecvStream, wishes: mpsc::SyncSender<Wish>) -> Result<()> {
+/// Tells the viewer what it may do, after each change. The input thread checks that itself, but needs a push to let go.
+async fn keep_looking(
+    desk: &dyn Desk,
+    gate: &Mutex<Gate>,
+    mut limit: Limit,
+    answers: &queue::UnboundedSender<ToViewer>,
+    actions: queue::Sender<Action>,
+) -> Result<()> {
+    let (mut allowed, mut left_over) = (Control::ALL, Control::ALL);
+    let mut before = Control::ALL;
+    loop {
+        let (new_allowed, new_left_over, open) = {
+            let (gate, used, now) = (lock(gate), desk.last_used(), Instant::now());
+            (gate.limit(), gate.left_over(used, now), gate.open(used, now))
+        };
+        if std::mem::replace(&mut allowed, new_allowed) != new_allowed {
+            answers.send(ToViewer::Allowed { control: new_allowed })?;
+        }
+        if std::mem::replace(&mut left_over, new_left_over) != new_left_over {
+            answers.send(ToViewer::Paused { control: new_left_over })?;
+        }
+        if std::mem::replace(&mut before, open) != open {
+            actions.send(Action::Look).await?;
+        }
+        // The guest is removed from the list only after this.
+        tokio::select! {
+            changed = limit.changed() => changed?,
+            () = tokio::time::sleep(LOOK_EVERY) => {}
+        }
+    }
+}
+
+async fn read_wishes(
+    mut stream: RecvStream,
+    wishes: mpsc::SyncSender<Wish>,
+    gate: &Mutex<Gate>,
+    (answers, numbers): (&queue::UnboundedSender<ToViewer>, &Mutex<Numbers>),
+) -> Result<()> {
+    let mut last_pong: Option<Instant> = None;
     loop {
         let wish = match read_message(&mut stream).await? {
             ToHost::Choose { screen } => Wish::Screen(screen),
             ToHost::Keyframe => Wish::Keyframe,
-            ToHost::Attention => Wish::Attention,
-            ToHost::Unknown => continue,
+            // As good as a key.
+            ToHost::Attention if lock(gate).wanted().keyboard => Wish::Attention,
+            ToHost::Ping { number } => {
+                if last_pong.is_none_or(|at| at.elapsed() > PONG_PAUSE) {
+                    last_pong = Some(Instant::now());
+                    let numbers = lock(numbers).clone();
+                    answers.send(ToViewer::Pong { number, numbers })?;
+                }
+                continue;
+            }
+            ToHost::Mode { control } => {
+                lock(gate).set_mode(control);
+                continue;
+            }
+            ToHost::Attention | ToHost::Sound { .. } | ToHost::Unknown => continue,
         };
         // More than that at once is nonsense.
         let _ = wishes.try_send(wish);
     }
 }
 
-/// Passes on what the viewer does, and `None` once when it is silent.
-async fn read_input(mut stream: RecvStream, actions: queue::Sender<Option<Input>>) -> Result<()> {
+/// Passes on what the viewer does, and says once when it is silent.
+async fn read_input(mut stream: RecvStream, actions: queue::Sender<Action>) -> Result<()> {
     loop {
         let reading = read_message(&mut stream);
         tokio::pin!(reading);
@@ -299,10 +420,10 @@ async fn read_input(mut stream: RecvStream, actions: queue::Sender<Option<Input>
             biased;
             input = &mut reading => input,
             () = tokio::time::sleep(SILENCE) => {
-                actions.send(None).await?;
+                actions.send(Action::Silence).await?;
                 reading.await
             }
         };
-        actions.send(Some(input?)).await?;
+        actions.send(Action::Do(input?)).await?;
     }
 }

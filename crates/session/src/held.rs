@@ -74,9 +74,13 @@ impl Held {
     }
 
     /// Returns what to let go.
-    pub fn release_all(&mut self) -> (BTreeSet<u16>, Vec<MouseButton>) {
+    pub fn release_keys(&mut self) -> BTreeSet<u16> {
         self.paused.clear();
-        (std::mem::take(&mut self.keys), std::mem::take(&mut self.buttons))
+        std::mem::take(&mut self.keys)
+    }
+
+    pub fn release_buttons(&mut self) -> Vec<MouseButton> {
+        std::mem::take(&mut self.buttons)
     }
 
     /// The next viewer may be an older one.
@@ -127,7 +131,7 @@ mod tests {
         assert!(held.still(at(start, 1000)).is_empty());
         held.hear(at(start, 1100));
         assert_eq!(held.still(at(start, 1100)), [EQUALS]);
-        assert_eq!(held.release_all().0, BTreeSet::from([EQUALS]));
+        assert_eq!(held.release_keys(), BTreeSet::from([EQUALS]));
     }
 
     #[test]
