@@ -6,8 +6,8 @@ Every computer runs the same app, which can both host and connect. Sign in, and 
 Connections go straight from one computer to the other and are encrypted end to end, with no ports to open.
 
 > **Zestrel is in early development.** Accounts, friends, and connecting to a Windows computer work.
-> Linux computers running Hyprland can be connected to, but that is new and little used.
-> Copying files, sound and controllers don't work yet.
+> Linux computers running Hyprland or KDE Plasma can be connected to, but that is new and little used.
+> Copying files and controllers don't work yet.
 
 ## Installing
 
@@ -42,22 +42,28 @@ curl -fsSL https://zestrel.app/install.sh | sh -s -- --uninstall --purge
 | Sign-in codes by email or authenticator app, for places you haven't used in 90 days | Done |
 | Connecting to Windows computers: live screen, mouse, keyboard, several monitors | Done |
 | Connecting to Linux computers with Hyprland | Built, being tested |
-| Connecting to Linux computers with KDE Plasma, then other desktops | Next |
+| Connecting to Linux computers with KDE Plasma | Built, being tested |
+| Connecting to other Linux desktops, and X11 | Planned |
 | The login screen and admin prompts of Windows | Planned |
-| Gaming: sound, controllers, raw mouse input, high refresh rates | Planned |
+| Gaming: sound and raw mouse input | Built, being tested |
+| Gaming: controllers, high refresh rates | Planned |
 | Copying files in both directions | Planned |
 | Installers, portable versions and automatic updates | Built, being tested |
 | macOS hosting | Planned |
 
-Connecting *from* Linux works on Hyprland. The other computer gets every key, also shortcuts such as Super+2. Press
+Connecting *from* Linux works on Hyprland and KDE Plasma. The other computer gets every key, also shortcuts such as Super+2. Press
 Ctrl+Alt+Shift+K, or the keys you chose in the settings, to use the keyboard on your own desktop again, and click the picture to give it back. Connecting *from*
 macOS is on hold. Its code is there, but it is neither checked automatically nor tried on a real computer yet.
 
 ## Linux
 
-A Linux computer can be connected to when its desktop runs on Wayland and offers `ext-image-copy-capture`,
-`wlr-virtual-pointer` and `virtual-keyboard`. Hyprland does. On other desktops, the app only connects to others, and the
-settings say so.
+A Linux computer can be connected to when it runs KDE Plasma 6 on Wayland, or a Wayland desktop that offers
+`ext-image-copy-capture`, `wlr-virtual-pointer` and `virtual-keyboard`, as Hyprland does. On other desktops, the app only
+connects to others, and the settings say so.
+
+KDE wants to be asked. Press "Allow in KDE" in Zestrel once, then Approve in KDE's window, and leave its box ticked. All
+monitors are shared. A portable copy may have to ask again when it's started in another way, because KDE only recognizes
+installed programs. Signing out forgets the permission.
 
 - The graphics card has to encode H.264 through Vulkan.
 - If a firewall blocks incoming connections, Zestrel uses the relay. Nothing has to be opened.

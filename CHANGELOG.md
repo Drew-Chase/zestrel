@@ -12,7 +12,7 @@ Games, and more say in who controls what.
 ### Added
 
 - Games get the movement of your mouse. When one on a Windows computer hides the pointer, yours is locked in the picture
-  by itself. Ctrl+Alt+Shift+M does it by hand, which Linux computers need.
+  by itself. Ctrl+Alt+Shift+M does it by hand, which Hyprland needs.
 - Choose what to use of a computer: mouse and keyboard, only one of them, or neither. Zestrel remembers it for each
   computer, and you can change it during a session.
 - Limit what a friend may use, for each of your computers. It applies at once, even during a session.
@@ -20,6 +20,8 @@ Games, and more say in who controls what.
   turned off in the settings.
 - The Info button, or Ctrl+Alt+Shift+I, shows how a session is going: a graph of the latency, the data going each way,
   resolutions, pictures per second, losses and graphics cards.
+- Connect to Linux computers with KDE Plasma 6. Press "Allow in KDE" there once, then Approve, and KDE remembers it.
+  Games get the movement of your mouse by themselves there too.
 - Sound: you hear the other computer, with volume and mute in the bar of the session. Its owner can turn that off.
 - The settings let you choose other keys for the shortcuts during a session.
 - "Disconnect" in the menu of the icon beside the clock.

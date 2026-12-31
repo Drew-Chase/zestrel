@@ -70,8 +70,8 @@ Key facts:
   owner's limit for a friend (`shares.mouse`, `shares.keyboard`), the visitor's own mode, and `Rules`, which let the local
   mouse go first. The server keeps limited friends away from hosts that don't say `knows_limits`. The system host uses the
   default `Rules`.
-- **Mouse in games:** `Input::MoveBy` carries distances. Windows hosts notice a hidden pointer and send `Lock`. Linux can't
-  tell, so there the visitor locks by hand. `apps/desktop/src/pointer` holds the visitor's pointer.
+- **Mouse in games:** `Input::MoveBy` carries distances. Windows hosts notice a hidden pointer and send `Lock`. KDE
+  tells too. Hyprland can't, so there the visitor locks by hand. `apps/desktop/src/pointer` holds the visitor's pointer.
 - **Sound:** Opus in blocks of 10 ms, as datagrams that begin with `0xFFFFFFFF` (`crates/net/src/sound.rs`), only sent once
   a visitor asked. Each packet repeats the block before. `crates/sound/src/buffer.rs` decides how much waits. Problems with
   sound must never end a session. PipeWire is opened at run time, because its crates need newer headers than Ubuntu 22.04
@@ -92,6 +92,12 @@ Key facts:
   images the encoder shares. Hyprland reports the whole screen as changed every time, so `vulkan/differences.rs` compares
   the last two pictures on the card. `crates/session/src/computer/linux.rs` uses `wlr-virtual-pointer` and
   `virtual-keyboard`, and `check()` there decides whether a computer can host. The visitor always sees an arrow.
+- **KDE hosts:** KDE only gives screen and input away through the desktop portal (`crates/session/src/computer/portal.rs`,
+  D-Bus). The user approves once, and a token for the next time is kept beside the sign-in and replaced with every session.
+  It belongs to our app ID, so `Register` comes first. Pictures come through PipeWire (`crates/media/src/linux/stream.rs`),
+  in graphics memory if `vulkan/share.rs` can read it, mouse and keyboard go through libei (`emulated.rs`). The portal is only
+  open during a session. KDE says where the pointer is and when it's hidden, so `Lock` works by itself. KWin only shares its
+  screen when it draws with OpenGL, so a container without a graphics card isn't enough to test it.
 - **Viewing from Linux:** `apps/desktop/src/keyboard/linux.rs` listens on GPUI's own Wayland connection, so it gets keys
   by place, and asks the desktop with `keyboard-shortcuts-inhibit` to leave its shortcuts alone. It repeats held keys
   itself, because Windows hosts need that. A shortcut frees keyboard and pointer until the picture is clicked. The
@@ -112,11 +118,12 @@ Key facts:
   copies pictures through memory, Macs hand them to GPUI. NVIDIA's decoder reads its settings at submit, so they have
   to live until then.
 - **Status:** accounts, the live list, friends, and sessions with Windows hosts work. A Linux host behind a firewall was
-  reached from a second computer once the relay was there, and sent video. On Hyprland, mouse, keyboard, choosing a
-  monitor, tray and background were tried on the computer itself, not yet from another one. Untested: rotated monitors,
-  autostart on Linux, and viewing from macOS. Next: KDE Plasma through the desktop portal, then X11.
+  reached from a second computer once the relay was there, and sent video. Hyprland and Windows hosts were used
+  from KDE. A KDE host was tried in a virtual machine: permission, pictures, mouse and keyboard, but no video, because that
+  has no graphics card. Untested: KDE on a real computer, sound between two computers, pointer lock with a real mouse,
+  rotated monitors, autostart on Linux, and viewing from macOS. Next: X11.
   The system host was tried as a development build only, not yet at a login screen or an admin prompt.
-  Decided but not built: sound, controllers, and file copying in both directions.
+  Decided but not built: controllers, and file copying in both directions.
   The look is settled, see [docs/design.md](docs/design.md): follow it in the app and on the website.
   Installers and updates passed the release workflow's tests on GitHub. Untested: the service starting the app at a real
   sign-in, the systemd service on a real desktop, and an update from a published release.
