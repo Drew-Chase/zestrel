@@ -62,7 +62,14 @@ Key facts:
   sign-in in `data` beside the program (`settings::portable_folder`).
   Wayland can't hide windows, so on every system the main window really closes while `Shell` lives on, and
   `shell::show_main_window` opens a new one. Text fields belong to a window, so `fill_window`
-  makes them again. `indicator.rs` must always show who is connected: if it can't open, the session ends.
+  makes them again. `indicator.rs` must show every guest at first: if it can't open, the session
+  ends. The user may hide it for that session, but the tray always says who is connected.
+- **Who may do what:** `Control` in `crates/protocol`. The host alone enforces it, in `crates/session/src/gate.rs`: the
+  owner's limit for a friend (`shares.mouse`, `shares.keyboard`), the visitor's own mode, and `Rules`, which let the local
+  mouse go first. The server keeps limited friends away from hosts that don't say `knows_limits`. The system host uses the
+  default `Rules`.
+- **Mouse in games:** `Input::MoveBy` carries distances. Windows hosts notice a hidden pointer and send `Lock`. Linux can't
+  tell, so there the visitor locks by hand. `apps/desktop/src/pointer` holds the visitor's pointer.
 - **Installing and updating:** see [docs/releasing.md](docs/releasing.md). `Installation::detect` in `crates/update` tells
   how a copy was installed. Everything rests on the signature over `SHA256SUMS.txt`: `crates/update/key.pub` is in every
   program, the private key is a GitHub secret. File names carry the version, so never change how they are built: older

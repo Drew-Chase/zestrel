@@ -7,6 +7,33 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+Games, and more say in who controls what.
+
+### Added
+
+- Games get the movement of your mouse. When one on a Windows computer hides the pointer, yours is locked in the picture
+  by itself. Ctrl+Alt+Shift+M does it by hand, which Linux computers need.
+- Choose what to use of a computer: mouse and keyboard, only one of them, or neither. Zestrel remembers it for each
+  computer, and you can change it during a session.
+- Limit what a friend may use, for each of your computers. It applies at once, even during a session.
+- Your own mouse goes first: while you move it, the one of your visitor waits. It can also pause their keyboard, or be
+  turned off in the settings.
+- The Info button, or Ctrl+Alt+Shift+I, shows how a session is going: a graph of the latency, the data going each way,
+  resolutions, pictures per second, losses and graphics cards.
+- "Disconnect" in the menu of the icon beside the clock.
+
+### Changed
+
+- The sign that shows who is connected can be made small, or hidden until the next connection.
+- Closing the window keeps Zestrel running beside the clock on every computer. The settings can turn that off.
+- Ctrl+Alt+Shift+K gives mouse and keyboard back on Windows too.
+- Friends with a limit can only connect to computers that have this version or a newer one.
+
+### Fixed
+
+- On KDE Plasma, closing the window no longer quits Zestrel.
+- The latency is measured all the time, not only while you move the mouse.
+
 ## [0.2.0-beta.4] - 2026-12-30
 
 Portable versions leave nothing behind, and the Linux installer can remove everything.
