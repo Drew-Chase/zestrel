@@ -16,7 +16,7 @@ const START_WITH_SYSTEM: &str = "Start when you sign in";
 #[cfg(target_os = "macos")]
 const CANT_HOST: &str = "Macs can only connect to other computers so far";
 #[cfg(target_os = "linux")]
-const CANT_HOST: &str = "So far this works on Hyprland, with a graphics card that encodes video";
+const CANT_HOST: &str = "So far this works on Hyprland and KDE Plasma, with a graphics card that encodes video";
 #[cfg(windows)]
 const CANT_HOST: &str = "It has no graphics card that encodes video";
 
@@ -90,6 +90,8 @@ impl Shell {
                 )
             })
             .when(can_host, |page| {
+                #[cfg(target_os = "linux")]
+                let page = page.children(self.permission_card(cx));
                 page.child(switch(
                     "Let others connect to this computer",
                     "Your own computers, and friends you share it with, as long as Zestrel runs".into(),

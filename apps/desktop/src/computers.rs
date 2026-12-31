@@ -53,32 +53,33 @@ impl Shell {
             .map(|(online, device)| self.shared_computer(online, device, cx).into_any_element())
             .collect();
         let is_short = devices.is_none_or(|devices| devices.len() < 3) && shared.is_empty();
-        page()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_start()
-                    .gap(px(8.))
-                    .pt(px(if is_roomy { 20. } else { 10. }))
-                    .child(heading(title, is_roomy))
-                    .child(lead(text, is_roomy))
-                    .when(is_out_of_date, |top| {
-                        top.child(problem("No connection to Zestrel. This list may be out of date."))
-                    })
-                    .children(online.and_then(|online| online.problem.clone()).map(problem)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(GAP))
-                    .child(cards_of(cards).when(is_short, |cards| cards.child(files_card(window, cx))))
-                    .when(!shared_cards.is_empty(), |list| {
-                        list.child(card_title("Shared with you").mt(px(8.)))
-                            .child(cards_of(shared_cards))
-                    }),
-            )
+        let page = page().child(
+            div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap(px(8.))
+                .pt(px(if is_roomy { 20. } else { 10. }))
+                .child(heading(title, is_roomy))
+                .child(lead(text, is_roomy))
+                .when(is_out_of_date, |top| {
+                    top.child(problem("No connection to Zestrel. This list may be out of date."))
+                })
+                .children(online.and_then(|online| online.problem.clone()).map(problem)),
+        );
+        #[cfg(target_os = "linux")]
+        let page = page.children(self.permission_card(cx));
+        page.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(GAP))
+                .child(cards_of(cards).when(is_short, |cards| cards.child(files_card(window, cx))))
+                .when(!shared_cards.is_empty(), |list| {
+                    list.child(card_title("Shared with you").mt(px(8.)))
+                        .child(cards_of(shared_cards))
+                }),
+        )
     }
 
     fn computer(

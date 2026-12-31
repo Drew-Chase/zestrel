@@ -13,6 +13,9 @@ use zestrel_net::Network;
 use zestrel_protocol::{Hosting, Route};
 use zestrel_session::{Desk, Event, Guest, Host, Rules, Show, Visit};
 
+#[cfg(target_os = "linux")]
+use crate::{identity, permission::Permission};
+
 static RUNTIME: LazyLock<Runtime> = LazyLock::new(|| {
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -52,6 +55,9 @@ pub enum News {
     Guests(Vec<Guest>),
     /// Others can't control this computer, because of its system or its graphics card.
     CantHost,
+    /// What the user of this computer said about showing the screen.
+    #[cfg(target_os = "linux")]
+    Permission(Permission),
 }
 
 /// This computer's way to others, and theirs to this one. It goes offline when the last clone is dropped.
@@ -62,6 +68,8 @@ pub struct Line {
     may_host: Arc<watch::Sender<bool>>,
     rules: Arc<watch::Sender<Rules>>,
     dismissals: UnboundedSender<()>,
+    #[cfg(target_os = "linux")]
+    offer: Offer,
 }
 
 /// Goes online. `may_host` lets others control this computer, if it can do that.
@@ -71,14 +79,18 @@ pub fn go_online(token: String, key: SecretKey, may_host: bool, rules: Rules) ->
     let (opened, network) = watch::channel(None);
     let (may_host, allowed) = watch::channel(may_host);
     let (ruling, rules) = watch::channel(rules);
+    let (offer, desk) = Offer::new(news.clone());
     let line = Line {
         rules: Arc::new(ruling),
         token: token.clone(),
         network,
         may_host: Arc::new(may_host),
         dismissals,
+        #[cfg(target_os = "linux")]
+        offer: offer.clone(),
     };
     RUNTIME.spawn(async move {
+        offer.look();
         let network = match Network::open(key).await {
             Ok(network) => Some(network),
             Err(error) => {
@@ -92,7 +104,14 @@ pub fn go_online(token: String, key: SecretKey, may_host: bool, rules: Rules) ->
         // Each one ends when the other does.
         tokio::join!(
             CLIENT.stay_online(&token, live, report),
-            answer(network.clone(), hosting, updates, (allowed, rules), dismissed, news),
+            answer(
+                network.clone(),
+                hosting,
+                updates,
+                (allowed, rules, desk),
+                dismissed,
+                news
+            ),
         );
         if let Some(network) = network {
             network.close().await;
@@ -106,11 +125,11 @@ async fn answer(
     network: Option<Network>,
     hosting: watch::Sender<Option<Hosting>>,
     mut updates: UnboundedReceiver<Live>,
-    (mut allowed, rules): (watch::Receiver<bool>, watch::Receiver<Rules>),
+    (mut allowed, rules, desk): (watch::Receiver<bool>, watch::Receiver<Rules>, FoundDesk),
     mut dismissed: UnboundedReceiver<()>,
     news: UnboundedSender<News>,
 ) {
-    let mut desk = desk(news.clone());
+    let mut desk = Some(desk);
     let mut addresses = network.as_ref().map(Network::addresses);
     let mut host: Option<Host> = None;
     let mut guests: Option<watch::Receiver<Vec<Guest>>> = None;
@@ -192,30 +211,96 @@ async fn changed<T>(watched: &mut Option<watch::Receiver<T>>) {
 
 type FoundDesk = watch::Receiver<Option<Arc<dyn Desk>>>;
 
-/// This computer's screen and input, once it's known that they can be shared.
-#[cfg(not(target_os = "macos"))]
-fn desk(news: UnboundedSender<News>) -> Option<FoundDesk> {
-    let (found, desk) = watch::channel(None);
-    tokio::task::spawn_blocking(move || match zestrel_session::ThisComputer::new() {
-        Ok(computer) => {
-            let desk: Arc<dyn Desk> = Arc::new(computer);
-            found.send_replace(Some(desk));
-        }
-        Err(error) => {
-            tracing::warn!("this computer can't be controlled: {error:#}");
-            let _ = news.send(News::CantHost);
-        }
-    });
-    Some(desk)
+/// Offers this computer's screen and input to others, once it's known that they can be shared.
+#[derive(Clone)]
+struct Offer {
+    desk: Arc<watch::Sender<Option<Arc<dyn Desk>>>>,
+    news: UnboundedSender<News>,
 }
 
-#[cfg(target_os = "macos")]
-fn desk(news: UnboundedSender<News>) -> Option<FoundDesk> {
-    let _ = news.send(News::CantHost);
-    None
+impl Offer {
+    fn new(news: UnboundedSender<News>) -> (Self, FoundDesk) {
+        let (desk, found) = watch::channel(None);
+        let desk = Arc::new(desk);
+        (Self { desk, news }, found)
+    }
+
+    #[cfg(windows)]
+    fn look(self) {
+        tokio::task::spawn_blocking(move || self.make(zestrel_session::ThisComputer::new()));
+    }
+
+    #[cfg(target_os = "linux")]
+    fn look(self) {
+        tokio::task::spawn_blocking(move || self.try_with(identity::permission()));
+    }
+
+    #[cfg(target_os = "macos")]
+    fn look(self) {
+        let _ = self.news.send(News::CantHost);
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn make(&self, computer: anyhow::Result<zestrel_session::ThisComputer>) {
+        match computer {
+            Ok(computer) => {
+                let desk: Arc<dyn Desk> = Arc::new(computer);
+                self.desk.send_replace(Some(desk));
+            }
+            #[cfg(target_os = "linux")]
+            Err(error) if error.is::<zestrel_session::NeedsPermission>() => {
+                let _ = self.news.send(News::Permission(Permission::Missing));
+            }
+            Err(error) => {
+                tracing::warn!("this computer can't be controlled: {error:#}");
+                let _ = self.news.send(News::CantHost);
+            }
+        }
+    }
+
+    /// The token changes with every session.
+    #[cfg(target_os = "linux")]
+    fn try_with(&self, token: Option<String>) {
+        // The desk holds on to this, so it must not hold on to the desk.
+        let (desk, news) = (Arc::downgrade(&self.desk), self.news.clone());
+        let permission = zestrel_session::Permission::new(token, move |next| {
+            identity::keep_permission(next);
+            if next.is_none() {
+                let _ = news.send(News::Permission(Permission::Missing));
+                if let Some(desk) = desk.upgrade() {
+                    desk.send_replace(None);
+                }
+            }
+        });
+        self.make(zestrel_session::ThisComputer::new(permission));
+    }
+
+    /// Opens the desktop's own window, and waits for the user.
+    #[cfg(target_os = "linux")]
+    fn ask(self) {
+        let answer = match zestrel_session::ask_permission() {
+            Ok(token) => {
+                identity::keep_permission(Some(&token));
+                self.try_with(Some(token));
+                Permission::Given
+            }
+            Err(error) => {
+                tracing::warn!("the screen can't be shown: {error:#}");
+                Permission::Refused
+            }
+        };
+        let _ = self.news.send(News::Permission(answer));
+    }
 }
 
 impl Line {
+    /// Lets the desktop ask the user whether others may see and use it. The answer comes as news.
+    #[cfg(target_os = "linux")]
+    pub fn ask_permission(&self) {
+        let offer = self.offer.clone();
+        RUNTIME.spawn_blocking(move || offer.ask());
+    }
+
     pub fn allow(&self, may_host: bool) {
         self.may_host.send_replace(may_host);
     }

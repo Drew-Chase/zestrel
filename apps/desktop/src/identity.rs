@@ -17,6 +17,8 @@ use crate::settings::portable_folder;
 
 const KEY: &str = "computer key";
 const SESSION: &str = "session";
+#[cfg(target_os = "linux")]
+const PERMISSION: &str = "screen permission";
 
 /// Long enough to answer when the system asks for permission. A keychain service that hangs must not block the app.
 const LIMIT: Duration = Duration::from_secs(60);
@@ -54,6 +56,11 @@ impl Identity {
 
     /// Remembers the sign-in, or forgets it. Blocks.
     pub fn keep(&self, session: Option<&Session>) {
+        // Whoever signs in next has to ask for it again.
+        #[cfg(target_os = "linux")]
+        if session.is_none() {
+            keep_permission(None);
+        }
         if !self.is_kept {
             return;
         }
@@ -61,6 +68,21 @@ impl Identity {
         if let Err(error) = write(SESSION, session.as_deref()) {
             tracing::error!("the sign-in was not written down: {error:#}");
         }
+    }
+}
+
+/// What the desktop gave us to show the screen without asking again. Blocks.
+#[cfg(target_os = "linux")]
+pub fn permission() -> Option<String> {
+    let saved = read(PERMISSION).inspect_err(|error| tracing::warn!("the permission can't be read: {error:#}"));
+    String::from_utf8(saved.ok()??).ok()
+}
+
+/// Remembers it, or forgets it. Blocks.
+#[cfg(target_os = "linux")]
+pub fn keep_permission(token: Option<&str>) {
+    if let Err(error) = write(PERMISSION, token.map(str::as_bytes)) {
+        tracing::error!("the permission was not written down: {error:#}");
     }
 }
 

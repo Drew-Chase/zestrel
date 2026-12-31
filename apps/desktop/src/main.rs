@@ -16,6 +16,8 @@ mod keyboard;
 mod modes;
 mod online;
 mod pages;
+#[cfg(target_os = "linux")]
+mod permission;
 #[cfg(not(target_os = "macos"))]
 mod pointer;
 mod security;

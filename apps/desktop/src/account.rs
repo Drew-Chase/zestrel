@@ -49,6 +49,8 @@ pub struct Online {
     pub guests: Vec<Guest>,
     /// Whether this computer is one that others can control.
     pub can_host: bool,
+    #[cfg(target_os = "linux")]
+    pub permission: crate::permission::Permission,
     _updates: Task<()>,
     _clock: Task<()>,
 }
@@ -137,6 +139,8 @@ impl Shell {
             line,
             guests: Vec::new(),
             can_host: cfg!(not(target_os = "macos")),
+            #[cfg(target_os = "linux")]
+            permission: crate::permission::Permission::Given,
             _updates,
             _clock,
         }));
@@ -223,6 +227,8 @@ impl Shell {
             News::CantHost => {
                 online.can_host = false;
             }
+            #[cfg(target_os = "linux")]
+            News::Permission(permission) => online.permission = permission,
         }
         cx.notify();
     }
