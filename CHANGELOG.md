@@ -11,8 +11,8 @@ Games, and more say in who controls what.
 
 ### Added
 
-- Games get the movement of your mouse. When one on a Windows computer hides the pointer, yours is locked in the picture
-  by itself. Ctrl+Alt+Shift+M does it by hand, which Hyprland needs.
+- Games get the movement of your mouse. When one holds on to the pointer, yours is locked in the picture by itself.
+  Ctrl+Alt+Shift+M does it by hand.
 - Choose what to use of a computer: mouse and keyboard, only one of them, or neither. Zestrel remembers it for each
   computer, and you can change it during a session.
 - Limit what a friend may use, for each of your computers. It applies at once, even during a session.
@@ -21,14 +21,15 @@ Games, and more say in who controls what.
 - The Info button, or Ctrl+Alt+Shift+I, shows how a session is going: a graph of the latency, the data going each way,
   resolutions, pictures per second, losses and graphics cards.
 - Connect to Linux computers with KDE Plasma 6. Press "Allow in KDE" there once, then Approve, and KDE remembers it.
-  Games get the movement of your mouse by themselves there too.
 - Sound: you hear the other computer, with volume and mute in the bar of the session. Its owner can turn that off.
 - The settings let you choose other keys for the shortcuts during a session.
 - "Disconnect" in the menu of the icon beside the clock.
+- A message tells you when somebody has disconnected from your computer.
 
 ### Changed
 
-- The sign that shows who is connected can be made small, or hidden until the next connection.
+- The arrow on the sign that shows who is connected pushes it to the edge of the screen. It can also be hidden until the
+  next connection.
 - Closing the window keeps Zestrel running beside the clock on every computer. The settings can turn that off.
 - Ctrl+Alt+Shift+K gives mouse and keyboard back on Windows too, also while a game holds on to the pointer.
 - Friends with a limit can only connect to computers that have this version or a newer one.
@@ -37,6 +38,8 @@ Games, and more say in who controls what.
 
 - On KDE Plasma, closing the window no longer quits Zestrel.
 - The latency is measured all the time, not only while you move the mouse.
+- Keys held together, like F3 and F4 in Minecraft, stay together on Linux computers when the network pauses.
+- On KDE Plasma, the window no longer has a thick border.
 
 ### Security
 

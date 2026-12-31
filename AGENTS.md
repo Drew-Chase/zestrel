@@ -65,13 +65,14 @@ Key facts:
   Wayland can't hide windows, so on every system the main window really closes while `Shell` lives on, and
   `shell::show_main_window` opens a new one. Text fields belong to a window, so `fill_window`
   makes them again. `indicator.rs` must show every guest at first: if it can't open, the session
-  ends. The user may hide it for that session, but the tray always says who is connected.
+  ends. The user may hide it for that session, but the tray always says who is connected. It also says goodbye.
 - **Who may do what:** `Control` in `crates/protocol`. The host alone enforces it, in `crates/session/src/gate.rs`: the
   owner's limit for a friend (`shares.mouse`, `shares.keyboard`), the visitor's own mode, and `Rules`, which let the local
   mouse go first. The server keeps limited friends away from hosts that don't say `knows_limits`. The system host uses the
   default `Rules`.
-- **Mouse in games:** `Input::MoveBy` carries distances. Windows hosts notice a hidden pointer and send `Lock`. KDE
-  tells too. Hyprland can't, so there the visitor locks by hand. `apps/desktop/src/pointer` holds the visitor's pointer.
+- **Mouse in games:** `Input::MoveBy` carries distances. Windows hosts notice a hidden pointer and send `Lock`.
+  Linux hosts notice that the pointer doesn't go where the visitor puts it (`crates/session/src/tracking.rs`), because KDE
+  shows no pointer then, and Hyprland leaves it where it was. `apps/desktop/src/pointer` holds the visitor's pointer.
 - **Sound:** Opus in blocks of 10 ms, as datagrams that begin with `0xFFFFFFFF` (`crates/net/src/sound.rs`), only sent once
   a visitor asked. Each packet repeats the block before. `crates/sound/src/buffer.rs` decides how much waits. Problems with
   sound must never end a session. PipeWire is opened at run time, because its crates need newer headers than Ubuntu 22.04
@@ -96,8 +97,8 @@ Key facts:
   D-Bus). The user approves once, and a token for the next time is kept beside the sign-in and replaced with every session.
   It belongs to our app ID, so `Register` comes first. Pictures come through PipeWire (`crates/media/src/linux/stream.rs`),
   in graphics memory if `vulkan/share.rs` can read it, mouse and keyboard go through libei (`emulated.rs`). The portal is only
-  open during a session. KDE says where the pointer is and when it's hidden, so `Lock` works by itself. KWin only shares its
-  screen when it draws with OpenGL, so a container without a graphics card isn't enough to test it.
+  open during a session. KWin only shares its screen when it draws with OpenGL, so a container
+  without a graphics card isn't enough to test it.
 - **Viewing from Linux:** `apps/desktop/src/keyboard/linux.rs` listens on GPUI's own Wayland connection, so it gets keys
   by place, and asks the desktop with `keyboard-shortcuts-inhibit` to leave its shortcuts alone. It repeats held keys
   itself, because Windows hosts need that. A shortcut frees keyboard and pointer until the picture is clicked. The
@@ -106,7 +107,8 @@ Key facts:
 - **Bad networks:** `crates/net/src/rate.rs` only slows down when the video itself fills the network and packets wait for
   two rounds, and returns to what worked before. Measure with `slow_network.rs`, which also simulates Wi-Fi. While keys
   are held the viewer sends `StillHeld` every 50 ms. Linux hosts let go of repeating keys after 200 ms of silence
-  (`crates/session/src/held.rs`), because programs there repeat keys themselves.
+  (`crates/session/src/held.rs`), because programs there repeat keys themselves. Not F1 to F24, and nothing while a game
+  holds the pointer: there, keys are held on purpose.
 - **HDR on Hyprland:** a full screen window that the driver labels as SDR makes Hyprland 0.57 turn HDR off for the monitor.
   `apps/desktop/src/hyprland.rs` sets `no_auto_hdr` for our own windows.
 - **Two apps on one PC:** `ZESTREL_PROFILE=name` gives a development build its own sign-in and settings, and
