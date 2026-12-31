@@ -7,7 +7,7 @@ use std::time::Instant;
 use windows::Win32::System::Power::{ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use zestrel_media::{Display, follow_desktop};
+use zestrel_media::{Capture, Display, follow_desktop};
 use zestrel_net::{Cursor, MouseButton};
 
 use crate::keys;
@@ -30,8 +30,23 @@ impl Awake {
 }
 
 /// Every Windows computer has what this needs.
-pub fn check() -> anyhow::Result<()> {
-    Ok(())
+/// Every program may see the screen here.
+pub struct Screens;
+
+impl Screens {
+    pub fn displays(&self) -> anyhow::Result<Vec<Display>> {
+        zestrel_media::displays()
+    }
+
+    pub fn capture(&self, display: &Display) -> anyhow::Result<Capture> {
+        Capture::new(display)
+    }
+
+    pub fn is_over(&self) -> bool {
+        false
+    }
+
+    pub fn stop(&self) {}
 }
 
 /// Whether Windows shows something that only the system itself may see.
@@ -59,7 +74,7 @@ pub struct Hands {
 
 impl Hands {
     /// From now on the pointer moves on this monitor.
-    pub fn start(&self, display: &Display) -> anyhow::Result<()> {
+    pub fn start(&self, _: &Screens, display: &Display) -> anyhow::Result<()> {
         *self.shown.lock().unwrap_or_else(PoisonError::into_inner) = Place {
             left: display.left,
             top: display.top,
@@ -80,6 +95,17 @@ impl Hands {
                 .ok();
         }
         Ok(())
+    }
+
+    /// Windows itself tells where the pointer is.
+    pub fn look(&self, _: &Capture) {}
+
+    pub fn is_pointer_held(&self) -> bool {
+        is_pointer_held()
+    }
+
+    pub fn cursor(&self) -> Cursor {
+        cursor()
     }
 
     pub fn stop(&self) {
@@ -119,7 +145,7 @@ impl Hands {
 }
 
 /// Whether a program hides the pointer, like games do while the mouse turns the view.
-pub fn is_pointer_held() -> bool {
+fn is_pointer_held() -> bool {
     let mut info = CURSORINFO {
         cbSize: size_of::<CURSORINFO>() as u32,
         ..Default::default()
@@ -130,7 +156,7 @@ pub fn is_pointer_held() -> bool {
         && unsafe { GetSystemMetrics(SM_MOUSEPRESENT) } != 0
 }
 
-pub fn cursor() -> Cursor {
+fn cursor() -> Cursor {
     let mut info = CURSORINFO {
         cbSize: size_of::<CURSORINFO>() as u32,
         ..Default::default()

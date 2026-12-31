@@ -6,7 +6,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use zestrel_media::{Capture, Changes, Display, Encoder, Gpu, Image, VideoFormat, displays};
+use zestrel_media::{Changes, Display, Encoder, Gpu, Image, VideoFormat};
 use zestrel_net::{Cursor, FrameHeader, Input, Numbers, Screen, ToViewer, link, send_frame, waiting};
 use zestrel_protocol::Control;
 
@@ -15,14 +15,21 @@ use crate::held::Held;
 use crate::host::{Desk, Stage, Wish};
 
 #[cfg(target_os = "linux")]
+mod emulated;
+#[cfg(target_os = "linux")]
 mod hyprland;
+#[cfg(target_os = "linux")]
+mod portal;
 #[cfg_attr(windows, path = "windows.rs")]
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 mod system;
 
 #[cfg(windows)]
 pub use system::INJECTED;
-use system::{Awake, Hands};
+use system::{Awake, Hands, Screens};
+
+#[cfg(target_os = "linux")]
+pub use portal::{NeedsPermission, Permission, ask_permission};
 
 const FPS: u32 = 60;
 const INTERVAL: Duration = Duration::from_nanos(1_000_000_000 / FPS as u64);
@@ -48,6 +55,7 @@ const HOLDS_ON_AFTER: Duration = Duration::from_millis(150);
 
 /// The computer that this program runs on.
 pub struct ThisComputer {
+    screens: Screens,
     hands: Hands,
     held: Mutex<Held>,
     attention: Option<Attention>,
@@ -58,10 +66,22 @@ type Attention = Box<dyn Fn() + Send + Sync>;
 
 impl ThisComputer {
     /// Fails if its screen can't be shown, or its mouse and keyboard can't be used.
+    #[cfg(windows)]
     pub fn new() -> Result<Self> {
+        Self::with(|| Ok(Screens))
+    }
+
+    /// Fails with [`NeedsPermission`] if the user has to allow it first.
+    #[cfg(target_os = "linux")]
+    pub fn new(permission: Permission) -> Result<Self> {
+        Self::with(|| Screens::new(permission))
+    }
+
+    fn with(screens: impl FnOnce() -> Result<Screens>) -> Result<Self> {
+        // Nobody should be asked for something that isn't possible.
         Gpu::new()?;
-        system::check()?;
         Ok(Self {
+            screens: screens()?,
             hands: Hands::default(),
             held: Mutex::default(),
             attention: None,
@@ -112,6 +132,7 @@ impl Desk for ThisComputer {
             let started = Instant::now();
             match show.one_screen(self) {
                 Ok(()) => {}
+                Err(error) if self.screens.is_over() => return Err(error),
                 Err(error) if show.stage.is_over() => tracing::debug!("stopped: {error:#}"),
                 Err(error) if show.was_shown || system::is_blocked() => {
                     tracing::debug!("the screen can't be captured right now: {error:#}");
@@ -198,6 +219,7 @@ impl Drop for Letting<'_> {
             .unwrap_or_else(PoisonError::into_inner)
             .forget_viewer();
         self.0.hands.stop();
+        self.0.screens.stop();
     }
 }
 
@@ -234,17 +256,17 @@ impl Showing {
 
     /// Shows a monitor until another one is wanted, or something about the monitors changes.
     fn one_screen(&mut self, computer: &ThisComputer) -> Result<()> {
-        let monitors = displays()?;
+        let monitors = computer.screens.displays()?;
         let chosen = monitors
             .iter()
             .find(|display| Some(&display.name) == self.chosen.as_ref());
         let display = chosen.or(monitors.first()).context("no monitor is connected")?.clone();
         self.chosen = Some(display.name.clone());
-        let mut capture = Capture::new(&display)?;
+        let mut capture = computer.screens.capture(&display)?;
         let format = VideoFormat::fitting(display.width, display.height, FPS);
         let mut encoder = Encoder::new(capture.gpu(), format, 10_000_000)?;
         computer.act(Input::ReleaseAll);
-        computer.hands.start(&display)?;
+        computer.hands.start(&computer.screens, &display)?;
         self.stage.tell(ToViewer::Screens {
             screens: monitors.iter().map(describe).collect(),
             shown: display.name.clone(),
@@ -272,7 +294,8 @@ impl Showing {
             }
             changes.add_all(&capture.wait(patience)?.picture);
             has_picture |= !changes.is_empty();
-            self.tell_cursor();
+            computer.hands.look(&capture);
+            self.tell_cursor(&computer.hands);
             wants_keyframe |= self.take_wishes(computer);
             if self.chosen.as_ref() != Some(&display.name) {
                 return Ok(());
@@ -345,13 +368,13 @@ impl Showing {
         Ok(true)
     }
 
-    fn tell_cursor(&mut self) {
-        let cursor = system::cursor();
+    fn tell_cursor(&mut self, hands: &Hands) {
+        let cursor = hands.cursor();
         if self.cursor != Some(cursor) {
             self.cursor = Some(cursor);
             self.stage.tell(ToViewer::Cursor { cursor });
         }
-        match system::is_pointer_held() {
+        match hands.is_pointer_held() {
             true => drop(self.held_since.get_or_insert_with(Instant::now)),
             false => self.held_since = None,
         }

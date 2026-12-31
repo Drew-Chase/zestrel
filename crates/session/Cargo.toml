@@ -33,8 +33,11 @@ zestrel_sound.workspace = true
 wayland-client = "0.31"
 wayland-protocols-misc = { version = "0.3", features = ["client"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+reis = "0.7"
+rustix = { version = "1", features = ["event", "time"] }
 serde.workspace = true
 serde_json.workspace = true
+zestrel_brand.workspace = true
 xkbcommon = "0.8"
 zbus = "5"
 

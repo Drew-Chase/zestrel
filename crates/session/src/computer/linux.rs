@@ -1,5 +1,5 @@
-//! The mouse and the keyboard of a Wayland desktop. Works on Hyprland and other desktops that let programs make their
-//! own, with the protocols `wlr-virtual-pointer` and `virtual-keyboard`.
+//! The screen, the mouse and the keyboard of a Wayland desktop. Works on Hyprland and other desktops that let programs
+//! make their own, with the protocols `wlr-virtual-pointer` and `virtual-keyboard`. KDE only allows it through a portal.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -21,10 +21,12 @@ use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::zwp_virtual_keyboar
 use wayland_protocols_wlr::virtual_pointer::v1::client::zwlr_virtual_pointer_manager_v1::ZwlrVirtualPointerManagerV1;
 use wayland_protocols_wlr::virtual_pointer::v1::client::zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1;
 use xkbcommon::xkb;
-use zestrel_media::Display;
+use zestrel_media::{Capture, Display};
 use zestrel_net::{Cursor, MouseButton};
 
+use super::emulated::Emulated;
 use super::hyprland::Hyprland;
+use super::portal::{self, NeedsPermission, Permission, Portal};
 use crate::keys;
 use crate::tracking::Tracking;
 
@@ -51,9 +53,76 @@ impl Awake {
     }
 }
 
-/// Whether this desktop offers everything that is needed.
-pub fn check() -> Result<()> {
-    zestrel_media::displays()?.first().context("no monitor is connected")?;
+/// How the screen of this desktop is reached.
+pub enum Screens {
+    Direct,
+    Portal {
+        permission: Permission,
+        /// Only there while somebody watches.
+        open: Mutex<Option<Arc<Portal>>>,
+    },
+}
+
+impl Screens {
+    /// Fails if this desktop doesn't offer everything that is needed, or has to be asked first.
+    pub fn new(permission: Permission) -> Result<Self> {
+        zestrel_media::displays()?.first().context("no monitor is connected")?;
+        if !portal::is_used() {
+            check()?;
+            return Ok(Self::Direct);
+        }
+        ensure!(permission.is_given(), NeedsPermission);
+        Ok(Self::Portal {
+            permission,
+            open: Mutex::default(),
+        })
+    }
+
+    /// Starts using the permission, unless that happened already.
+    fn portal(&self) -> Result<Option<Arc<Portal>>> {
+        let Self::Portal { permission, open } = self else {
+            return Ok(None);
+        };
+        let mut open = open.lock().unwrap_or_else(PoisonError::into_inner);
+        if open.is_none() {
+            *open = Some(Arc::new(permission.use_once()?));
+        }
+        Ok(open.clone())
+    }
+
+    pub fn displays(&self) -> Result<Vec<Display>> {
+        let mut displays = zestrel_media::displays()?;
+        if let Some(portal) = self.portal()? {
+            displays.retain(|display| portal.monitor(display).is_some());
+        }
+        Ok(displays)
+    }
+
+    pub fn capture(&self, display: &Display) -> Result<Capture> {
+        match self.portal()? {
+            Some(portal) => {
+                let monitor = portal.monitor(display).context("that monitor may not be seen")?;
+                Capture::from_stream(display, portal.screens()?, monitor.node)
+            }
+            None => Capture::new(display),
+        }
+    }
+
+    /// Whether the user ended it in the desktop.
+    pub fn is_over(&self) -> bool {
+        let Self::Portal { open, .. } = self else { return false };
+        let open = open.lock().unwrap_or_else(PoisonError::into_inner);
+        open.as_ref().is_some_and(|portal| portal.is_over())
+    }
+
+    pub fn stop(&self) {
+        if let Self::Portal { open, .. } = self {
+            open.lock().unwrap_or_else(PoisonError::into_inner).take();
+        }
+    }
+}
+
+fn check() -> Result<()> {
     let connection = Connection::connect_to_env()?;
     let (globals, _) = registry_queue_init::<Answers>(&connection)?;
     let list = globals.contents().clone_list();
@@ -75,16 +144,6 @@ pub fn is_blocked() -> bool {
     false
 }
 
-/// Wayland doesn't tell which pointer other programs show.
-pub fn cursor() -> Cursor {
-    Cursor::Arrow
-}
-
-/// Wayland doesn't tell that either.
-pub fn is_pointer_held() -> bool {
-    false
-}
-
 /// How often the desktop is asked where the pointer is.
 const LOOK_EVERY: Duration = Duration::from_millis(100);
 
@@ -92,6 +151,8 @@ const LOOK_EVERY: Duration = Duration::from_millis(100);
 #[derive(Default)]
 pub struct Hands {
     devices: Mutex<Option<Devices>>,
+    /// Instead of those, on desktops with a portal.
+    emulated: Mutex<Option<Emulated>>,
     /// Finds out whether somebody else moves the pointer, on desktops that say where it is.
     watch: Mutex<Option<Arc<Watch>>>,
 }
@@ -130,7 +191,17 @@ impl Watch {
 
 impl Hands {
     /// From now on the pointer moves on this monitor.
-    pub fn start(&self, display: &Display) -> Result<()> {
+    pub fn start(&self, screens: &Screens, display: &Display) -> Result<()> {
+        if let Some(portal) = screens.portal()? {
+            let monitor = portal.monitor(display).context("that monitor may not be used")?;
+            let size = (display.width, display.height);
+            let mut emulated = self.emulated.lock().unwrap_or_else(PoisonError::into_inner);
+            match emulated.as_mut() {
+                Some(emulated) => emulated.show(monitor, size),
+                None => *emulated = Some(Emulated::new(portal.hands()?, monitor, size)?),
+            }
+            return Ok(());
+        }
         let devices = Devices::new(&display.name)?;
         *self.devices.lock().unwrap_or_else(PoisonError::into_inner) = Some(devices);
         let watch = Hyprland::find(&display.name).and_then(Watch::start);
@@ -139,12 +210,46 @@ impl Hands {
     }
 
     pub fn stop(&self) {
+        *self.emulated.lock().unwrap_or_else(PoisonError::into_inner) = None;
         *self.devices.lock().unwrap_or_else(PoisonError::into_inner) = None;
         *self.watch.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 
     fn watch(&self) -> Option<Arc<Watch>> {
         self.watch.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Returns whether this desktop has them.
+    fn emulate(&self, act: impl FnOnce(&mut Emulated) -> Result<()>) -> bool {
+        let mut emulated = self.emulated.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(found) = emulated.as_mut() else { return false };
+        if let Err(error) = act(found) {
+            tracing::warn!("the desktop takes no more input: {error:#}");
+            *emulated = None;
+        }
+        true
+    }
+
+    /// Takes in where the desktop shows the pointer.
+    pub fn look(&self, capture: &Capture) {
+        self.emulate(|emulated| {
+            emulated.see(capture.pointer());
+            Ok(())
+        });
+    }
+
+    /// Whether a program hides the pointer. Only desktops with a portal tell.
+    pub fn is_pointer_held(&self) -> bool {
+        let emulated = self.emulated.lock().unwrap_or_else(PoisonError::into_inner);
+        emulated.as_ref().is_some_and(Emulated::is_pointer_hidden)
+    }
+
+    /// Which pointer other programs show is never told.
+    pub fn cursor(&self) -> Cursor {
+        match self.is_pointer_held() {
+            true => Cursor::Hidden,
+            false => Cursor::Arrow,
+        }
     }
 
     fn with(&self, act: impl FnOnce(&mut Devices)) {
@@ -159,6 +264,9 @@ impl Hands {
     }
 
     pub fn point(&self, x: u16, y: u16) {
+        if self.emulate(|emulated| emulated.point(x, y)) {
+            return;
+        }
         if let Some(watch) = self.watch() {
             watch.tracking().put(watch.desktop.across(x, y), Instant::now());
         }
@@ -170,6 +278,9 @@ impl Hands {
     }
 
     pub fn move_by(&self, x: i32, y: i32) {
+        if self.emulate(|emulated| emulated.move_by(x, y)) {
+            return;
+        }
         if let Some(watch) = self.watch() {
             watch.tracking().moved(Instant::now());
         }
@@ -180,6 +291,9 @@ impl Hands {
     }
 
     pub fn last_used(&self) -> Option<Instant> {
+        if let Some(emulated) = &*self.emulated.lock().unwrap_or_else(PoisonError::into_inner) {
+            return emulated.last_used();
+        }
         self.watch()?.tracking().last_used()
     }
 
@@ -192,6 +306,9 @@ impl Hands {
             MouseButton::Back => 0x113,
             MouseButton::Forward => 0x114,
         };
+        if self.emulate(|emulated| emulated.press_button(code, is_down)) {
+            return;
+        }
         let state = match is_down {
             true => ButtonState::Pressed,
             false => ButtonState::Released,
@@ -203,6 +320,10 @@ impl Hands {
     }
 
     pub fn scroll(&self, x: i16, y: i16) {
+        // Down is positive here.
+        if self.emulate(|emulated| emulated.scroll(x.into(), -i32::from(y))) {
+            return;
+        }
         self.with(|devices| {
             let time = devices.now();
             for (axis, (distance, steps)) in [
@@ -233,6 +354,9 @@ impl Hands {
         let Some(code) = keys::to_linux(key).filter(|_| !is_repeated) else {
             return;
         };
+        if self.emulate(|emulated| emulated.press_key(code, is_down)) {
+            return;
+        }
         self.with(|devices| devices.press(code, is_down));
     }
 }

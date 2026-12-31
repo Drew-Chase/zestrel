@@ -18,6 +18,8 @@ mod viewer;
 pub use computer::INJECTED;
 #[cfg(any(windows, target_os = "linux"))]
 pub use computer::ThisComputer;
+#[cfg(target_os = "linux")]
+pub use computer::{NeedsPermission, Permission, ask_permission};
 pub use gate::Rules;
 pub use guests::Guest;
 pub use host::{Desk, Ears, Host, Stage, Wish};
