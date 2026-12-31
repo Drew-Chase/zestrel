@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-use gpui_kit::component::window_border;
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, AppContext, Context, Entity, FontWeight, Global, InteractiveElement, IntoElement,
     ObjectFit, ParentElement, QuitMode, Render, Role, StatefulInteractiveElement, Styled, StyledImage, TestSupportExt,
@@ -66,6 +65,10 @@ pub struct Shell {
     pub(crate) has_indicator: bool,
     /// How the user wants to see the current guest. The next one starts over.
     pub(crate) banner: crate::indicator::Banner,
+    /// Who was connected when the banner was last looked at.
+    pub(crate) seen_guest: Option<zestrel_session::Guest>,
+    /// Shown for a moment after a guest has left.
+    pub(crate) goodbye: Option<crate::indicator::Goodbye>,
     /// The computer whose modes are open, and the friend if they are about one.
     pub(crate) choosing: Option<(Uuid, Option<Uuid>)>,
     #[cfg(windows)]
@@ -123,7 +126,7 @@ pub fn start(#[cfg(not(target_os = "macos"))] claim: background::Claim, cx: &mut
 /// A guest keeps the app going, also when its banner is closed.
 fn quit_if_unneeded(shell: &Entity<Shell>, cx: &mut App) {
     let shell = shell.read(cx);
-    let is_needed = shell.stays_in_background() || shell.guest().is_some();
+    let is_needed = shell.stays_in_background() || shell.needs_banner();
     if cx.windows().is_empty() && !is_needed {
         cx.quit();
     }
@@ -192,6 +195,8 @@ impl Shell {
             sessions: HashMap::new(),
             has_indicator: false,
             banner: Default::default(),
+            seen_guest: None,
+            goodbye: None,
             choosing: None,
             #[cfg(windows)]
             system_host: crate::system_host::SystemHost::follow(cx),
@@ -234,7 +239,7 @@ impl Shell {
         cfg!(not(target_os = "macos")) && self.settings.stays_in_background && self.online().is_some()
     }
 
-    /// The last guest is gone, whose banner was closed.
+    /// Nothing is left to say about the last guest.
     pub(crate) fn may_quit(&self, cx: &mut Context<Self>) {
         let shell = cx.entity();
         cx.defer(move |cx| quit_if_unneeded(&shell, cx));
@@ -402,7 +407,7 @@ impl Render for Shell {
                         .child(self.open_page(is_roomy, window, cx)),
                 )
         });
-        let app = div()
+        div()
             .relative()
             .flex()
             .flex_col()
@@ -423,10 +428,6 @@ impl Render for Shell {
             .children(picture)
             .children(title_bar)
             .children(sign_in)
-            .children(content);
-        match cfg!(target_os = "linux") && !self.has_system_frame {
-            true => window_border().child(app).into_any_element(),
-            false => app.into_any_element(),
-        }
+            .children(content)
     }
 }
