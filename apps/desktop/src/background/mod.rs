@@ -16,6 +16,8 @@ pub const AFTER: &str = "--after";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Request {
     Open,
+    /// Ends the sessions of others with this computer.
+    Dismiss,
     Quit,
 }
 

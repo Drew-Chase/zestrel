@@ -11,7 +11,7 @@ use zestrel_brand::API_URL;
 use zestrel_client::{Client, Error, Live, Result, SecretKey};
 use zestrel_net::Network;
 use zestrel_protocol::{Hosting, Route};
-use zestrel_session::{Desk, Event, Guest, Host, Show, Visit};
+use zestrel_session::{Desk, Event, Guest, Host, Rules, Show, Visit};
 
 static RUNTIME: LazyLock<Runtime> = LazyLock::new(|| {
     tokio::runtime::Builder::new_multi_thread()
@@ -60,16 +60,19 @@ pub struct Line {
     token: String,
     network: watch::Receiver<Option<Network>>,
     may_host: Arc<watch::Sender<bool>>,
+    rules: Arc<watch::Sender<Rules>>,
     dismissals: UnboundedSender<()>,
 }
 
 /// Goes online. `may_host` lets others control this computer, if it can do that.
-pub fn go_online(token: String, key: SecretKey, may_host: bool) -> (Line, UnboundedReceiver<News>) {
+pub fn go_online(token: String, key: SecretKey, may_host: bool, rules: Rules) -> (Line, UnboundedReceiver<News>) {
     let (news, received) = unbounded_channel();
     let (dismissals, dismissed) = unbounded_channel();
     let (opened, network) = watch::channel(None);
     let (may_host, allowed) = watch::channel(may_host);
+    let (ruling, rules) = watch::channel(rules);
     let line = Line {
+        rules: Arc::new(ruling),
         token: token.clone(),
         network,
         may_host: Arc::new(may_host),
@@ -89,7 +92,7 @@ pub fn go_online(token: String, key: SecretKey, may_host: bool) -> (Line, Unboun
         // Each one ends when the other does.
         tokio::join!(
             CLIENT.stay_online(&token, live, report),
-            answer(network.clone(), hosting, updates, allowed, dismissed, news),
+            answer(network.clone(), hosting, updates, (allowed, rules), dismissed, news),
         );
         if let Some(network) = network {
             network.close().await;
@@ -103,7 +106,7 @@ async fn answer(
     network: Option<Network>,
     hosting: watch::Sender<Option<Hosting>>,
     mut updates: UnboundedReceiver<Live>,
-    mut allowed: watch::Receiver<bool>,
+    (mut allowed, rules): (watch::Receiver<bool>, watch::Receiver<Rules>),
     mut dismissed: UnboundedReceiver<()>,
     news: UnboundedSender<News>,
 ) {
@@ -116,7 +119,7 @@ async fn answer(
         let wanted = network.clone().zip(desk_here).filter(|_| *allowed.borrow_and_update());
         match (wanted, &host) {
             (Some((network, desk)), None) => {
-                let new = Host::start(network, desk);
+                let new = Host::start(network, desk, rules.clone());
                 guests = Some(new.guests());
                 host = Some(new);
             }
@@ -133,6 +136,7 @@ async fn answer(
             visitors: guests.as_mut().map_or(Vec::new(), |guests| {
                 guests.borrow_and_update().iter().map(|guest| guest.device).collect()
             }),
+            knows_limits: true,
         });
         hosting.send_if_modified(|old| {
             let is_news = *old != here;
@@ -152,6 +156,9 @@ async fn answer(
                 },
                 Some(Live::Dismiss(device)) => if let Some(host) = &host {
                     host.dismiss(device);
+                },
+                Some(Live::Limit(device, control)) => if let Some(host) = &host {
+                    host.limit(device, control);
                 },
                 // The main window may be gone while others still show computers.
                 Some(update) => {
@@ -211,6 +218,11 @@ fn desk(news: UnboundedSender<News>) -> Option<FoundDesk> {
 impl Line {
     pub fn allow(&self, may_host: bool) {
         self.may_host.send_replace(may_host);
+    }
+
+    /// How others are treated from now on.
+    pub fn rule(&self, rules: Rules) {
+        self.rules.send_replace(rules);
     }
 
     /// Ends the sessions of others with this computer.

@@ -92,7 +92,7 @@ impl Shell {
             .when(can_host, |page| {
                 page.child(switch(
                     "Let others connect to this computer",
-                    "Your own computers, and friends you share it with. Closing the window doesn't stop this".into(),
+                    "Your own computers, and friends you share it with, as long as Zestrel runs".into(),
                     self.settings.may_be_controlled,
                     |shell, _cx| {
                         shell.settings.may_be_controlled ^= true;
@@ -109,6 +109,28 @@ impl Shell {
                 .children(self.system_access(cx))
                 .children(problem_here)
                 .child(switch(
+                    "My mouse goes first",
+                    "While you move it, visitors can't use theirs".into(),
+                    self.settings.is_host_first,
+                    |shell, _| {
+                        shell.settings.is_host_first ^= true;
+                        shell.rule();
+                    },
+                    cx,
+                ))
+                .when(self.settings.is_host_first, |page| {
+                    page.child(switch(
+                        "Pause their keyboard too",
+                        "While your mouse goes first".into(),
+                        self.settings.pauses_keyboard,
+                        |shell, _| {
+                            shell.settings.pauses_keyboard ^= true;
+                            shell.rule();
+                        },
+                        cx,
+                    ))
+                })
+                .child(switch(
                     START_WITH_SYSTEM,
                     "In the background, so this computer can be reached".into(),
                     self.settings.starts_with_system,
@@ -117,6 +139,15 @@ impl Shell {
                         #[cfg(not(target_os = "macos"))]
                         crate::background::start_with_system(shell.settings.starts_with_system);
                     },
+                    cx,
+                ))
+            })
+            .when(cfg!(not(target_os = "macos")), |page| {
+                page.child(switch(
+                    "Keep running when I close the window",
+                    "It stays beside the clock. Quit it with a right click there".into(),
+                    self.settings.stays_in_background,
+                    |shell, _| shell.settings.stays_in_background ^= true,
                     cx,
                 ))
             })
@@ -168,8 +199,18 @@ impl Shell {
             .child(note(format!("{}, in early development", zestrel_brand::MAKER)))
     }
 
+    fn rule(&self) {
+        if let Some(online) = self.online() {
+            online.line.rule(self.settings.rules());
+        }
+    }
+
     fn change_settings(&mut self, change: fn(&mut Self, &mut Context<Self>), cx: &mut Context<Self>) {
         change(self, cx);
+        self.save_settings(cx);
+    }
+
+    pub(crate) fn save_settings(&self, cx: &mut Context<Self>) {
         let settings = self.settings.clone();
         cx.background_spawn(async move {
             if let Err(error) = settings.save() {

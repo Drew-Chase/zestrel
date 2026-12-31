@@ -6,7 +6,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{AppContext, Context, Entity, SharedString, Subscription, Task, Window};
 use uuid::Uuid;
 use zestrel_client::{Error, Live, Result};
-use zestrel_protocol::{Device, Overview, Session};
+use zestrel_protocol::{Control, Device, Overview, Session};
 use zestrel_session::Guest;
 
 use crate::identity::Identity;
@@ -100,7 +100,12 @@ impl Shell {
             return;
         };
         let key = identity.computer.key.clone();
-        let (line, mut updates) = go_online(session.token.clone(), key, self.settings.may_be_controlled);
+        let (line, mut updates) = go_online(
+            session.token.clone(),
+            key,
+            self.settings.may_be_controlled,
+            self.settings.rules(),
+        );
         let _updates = cx.spawn(async move |this, cx| {
             while let Some(update) = updates.recv().await {
                 let result = this.update(cx, |shell, cx| shell.follow(update, cx));
@@ -210,15 +215,13 @@ impl Shell {
             News::Live(Live::Disconnected) => online.is_connected = false,
             News::Live(Live::SignedOut) => self.was_signed_out(cx),
             // Handled beside the user interface.
-            News::Live(Live::Relay(_) | Live::Visitor(_) | Live::Dismiss(_)) => {}
+            News::Live(Live::Relay(_) | Live::Visitor(_) | Live::Dismiss(_) | Live::Limit(..)) => {}
             News::Guests(guests) => {
                 online.guests = guests;
                 self.indicate(cx);
             }
             News::CantHost => {
                 online.can_host = false;
-                #[cfg(not(target_os = "macos"))]
-                crate::background::start_with_system(false);
             }
         }
         cx.notify();
@@ -372,9 +375,9 @@ impl Shell {
         self.change(work, cx);
     }
 
-    pub(crate) fn share(&mut self, device: Uuid, friend: Uuid, is_shared: bool, cx: &mut Context<Self>) {
+    pub(crate) fn share(&mut self, device: Uuid, friend: Uuid, control: Option<Control>, cx: &mut Context<Self>) {
         let Some(token) = self.token() else { return };
-        let work = request(move |client| async move { client.share(&token, device, friend, is_shared).await });
+        let work = request(move |client| async move { client.share(&token, device, friend, control).await });
         self.change(work, cx);
     }
 
@@ -461,6 +464,7 @@ mod tests {
             name: name.to_owned(),
             system: System::Linux,
             shared_with: Vec::new(),
+            limits: Vec::new(),
             key: String::new(),
             online,
             address: None,

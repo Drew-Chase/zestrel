@@ -1,22 +1,36 @@
-//! Tells whoever sits at this computer that someone is connected to it, above all other windows.
+//! Tells whoever sits at this computer that someone is connected to it, above all other windows. It can be made small, or
+//! closed until the next guest. The icon beside the clock says it all the time.
 
+use gpui_kit::assets::IconName;
 use gpui_kit::{
-    App, AppContext, Bounds, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels, Render,
-    SharedString, Size, StatefulInteractiveElement, Styled, Subscription, TestSupportExt, WeakEntity, Window,
-    WindowBounds, WindowControlArea, WindowKind, WindowOptions, div, point, px, rgb, size,
+    App, AppContext, Bounds, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels, Render,
+    Role, SharedString, Size, Stateful, StatefulInteractiveElement, Styled, Subscription, TestSupportExt, WeakEntity,
+    Window, WindowBounds, WindowControlArea, WindowKind, WindowOptions, div, point, px, rgb, rgba, size, svg,
 };
 use zestrel_brand::APP_ID;
 use zestrel_session::Guest;
 
+use crate::assets::FRIENDS_ICON;
 use crate::controls::small_button;
 use crate::shell::Shell;
 use crate::theme;
 
-const SIZE: Size<Pixels> = size(px(350.), px(58.));
+const SIZE: Size<Pixels> = size(px(430.), px(58.));
+const SMALL_SIZE: Size<Pixels> = size(px(64.), px(30.));
 /// To the corner of the screen.
 const DISTANCE: Pixels = px(16.);
 
+/// How the banner of the current guest looks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Banner {
+    #[default]
+    Full,
+    Small,
+    Closed,
+}
+
 pub struct Indicator {
+    is_small: bool,
     shell: WeakEntity<Shell>,
     _changes: Subscription,
 }
@@ -26,12 +40,21 @@ impl Shell {
     pub(crate) fn indicate(&mut self, cx: &mut Context<Self>) {
         #[cfg(not(target_os = "macos"))]
         self.presence.describe(self.guest().map(said_of).as_deref());
-        if self.guest().is_none() || self.has_indicator {
+        if self.guest().is_none() {
+            if std::mem::take(&mut self.banner) == Banner::Closed {
+                #[cfg(windows)]
+                self.system_host.shows(false);
+                self.may_quit(cx);
+            }
             return;
         }
+        if self.has_indicator || self.banner == Banner::Closed {
+            return;
+        }
+        let is_small = self.banner == Banner::Small;
         self.has_indicator = true;
         let shell = cx.entity();
-        let options = options(cx);
+        let options = options(is_small, cx);
         // Not through the kit, which puts a frame with a shadow around every window.
         let opening = cx.open_window(options, move |window, cx| {
             cx.new(|cx| {
@@ -47,6 +70,7 @@ impl Shell {
                     window.defer(cx, move |window, cx| close(&shell, window, cx));
                 }
                 Indicator {
+                    is_small,
                     shell: shell.downgrade(),
                     _changes: changes,
                 }
@@ -57,7 +81,7 @@ impl Shell {
             #[cfg(windows)]
             if opened.is_ok() {
                 // It may have closed again already.
-                this.update(cx, |shell, _| shell.system_host.shows(shell.has_indicator))
+                this.update(cx, |shell, _| shell.system_host.shows(shell.is_guest_known()))
                     .ok();
             }
             if let Err(error) = opened {
@@ -71,6 +95,20 @@ impl Shell {
             }
         })
         .detach();
+    }
+
+    /// Whether the user sees the banner, or chose not to.
+    #[cfg(windows)]
+    fn is_guest_known(&self) -> bool {
+        self.has_indicator || (self.guest().is_some() && self.banner == Banner::Closed)
+    }
+
+    /// Shows the banner of the current guest in another way.
+    fn change_banner(&mut self, banner: Banner, window: &mut Window, cx: &mut Context<Self>) {
+        self.banner = banner;
+        self.has_indicator = false;
+        window.remove_window();
+        self.indicate(cx);
     }
 
     /// Who is connected to this computer. There is only ever one.
@@ -101,13 +139,14 @@ fn close(shell: &WeakEntity<Shell>, window: &mut Window, cx: &mut App) {
     window.remove_window();
 }
 
-fn options(cx: &App) -> WindowOptions {
+fn options(is_small: bool, cx: &App) -> WindowOptions {
+    let size = if is_small { SMALL_SIZE } else { SIZE };
     let screen = cx.primary_display().map(|display| display.visible_bounds());
     let corner = screen.map_or(point(px(0.), px(0.)), |screen| {
-        screen.bottom_right() - point(SIZE.width + DISTANCE, SIZE.height + DISTANCE)
+        screen.bottom_right() - point(size.width + DISTANCE, size.height + DISTANCE)
     });
     WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::new(corner, SIZE))),
+        window_bounds: Some(WindowBounds::Windowed(Bounds::new(corner, size))),
         kind: kind(),
         titlebar: None,
         focus: false,
@@ -145,6 +184,29 @@ pub fn said_of(guest: &Guest) -> String {
     format!("{} is connected", guest.name)
 }
 
+impl Indicator {
+    fn change(&mut self, banner: Banner, window: &mut Window, cx: &mut Context<Self>) {
+        self.shell
+            .update(cx, |shell, cx| shell.change_banner(banner, window, cx))
+            .ok();
+    }
+}
+
+fn icon_button(label: &'static str, icon: IconName) -> Stateful<Div> {
+    div()
+        .id(label)
+        .role(Role::Button)
+        .aria_label(label)
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(26.))
+        .rounded_full()
+        .cursor_pointer()
+        .hover(|button| button.bg(rgba(0xffffff1f)))
+        .child(svg().path(icon.path()).size(px(12.)).text_color(theme::haze()))
+}
+
 impl Render for Indicator {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let shell = self.shell.upgrade();
@@ -163,6 +225,23 @@ impl Render for Indicator {
                 this.shell.update(cx, |shell, _| shell.dismiss_guests()).ok();
             }))
             .test_support();
+        if self.is_small {
+            return div()
+                .id("indicator")
+                .role(Role::Button)
+                .aria_label(title)
+                .flex()
+                .size_full()
+                .items_center()
+                .gap(px(8.))
+                .bg(theme::night())
+                .cursor_pointer()
+                .child(div().flex_none().w(px(4.)).h_full().bg(theme::sunrise()))
+                .child(div().flex_none().size(px(8.)).rounded_full().bg(rgb(0x5cf2a5)))
+                .child(svg().path(FRIENDS_ICON).size(px(18.)).text_color(theme::chalk()))
+                .on_click(cx.listener(|this, _, window, cx| this.change(Banner::Full, window, cx)))
+                .test_support();
+        }
         let words = div()
             .flex()
             .flex_1()
@@ -203,5 +282,19 @@ impl Render for Indicator {
             .child(div().flex_none().w(px(4.)).h_full().bg(theme::sunrise()))
             .child(words)
             .child(disconnect)
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .child(
+                        icon_button("Make small", IconName::WindowMinimize)
+                            .on_click(cx.listener(|this, _, window, cx| this.change(Banner::Small, window, cx))),
+                    )
+                    .child(
+                        icon_button("Hide", IconName::WindowClose)
+                            .on_click(cx.listener(|this, _, window, cx| this.change(Banner::Closed, window, cx))),
+                    ),
+            )
+            .test_support()
     }
 }

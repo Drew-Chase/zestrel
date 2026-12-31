@@ -5,16 +5,24 @@ use anyhow::{Context, Result};
 use gpui_kit::{Bounds, Pixels, Window};
 use raw_window_handle::{HasWindowHandle, RawDisplayHandle, RawWindowHandle, Win32WindowHandle, WindowsDisplayHandle};
 use windows::Win32::Foundation::{COLORREF, HWND, RECT};
+use windows::Win32::Graphics::Gdi::{
+    CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, HGDIOBJ, RGN_DIFF, SetWindowRgn,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::w;
 use zestrel_media::{Gpu, Presenter};
+
+/// The width of the curve at the corners of a hole.
+const HOLE_ROUNDNESS: f32 = 24.;
 
 /// Covers a part of the app's window. Goes away together with it.
 pub struct ChildWindow {
     handle: Handle,
     /// Left, top, width and height, unless it's hidden.
     placed: Cell<Option<[i32; 4]>>,
+    /// The part that is cut out, from the edges of this window.
+    hole: Cell<Option<[i32; 4]>>,
 }
 
 impl ChildWindow {
@@ -51,11 +59,47 @@ impl ChildWindow {
         Some(Self {
             handle: Handle(child.0 as isize),
             placed: Cell::new(None),
+            hole: Cell::new(None),
         })
     }
 
     pub fn handle(&self) -> Handle {
         self.handle
+    }
+
+    /// Cuts a hole into this window, so the app's own can be seen there.
+    pub fn open(&self, hole: Option<Bounds<Pixels>>, scale: f32) {
+        let Some([left, top, ..]) = self.placed.get() else {
+            return;
+        };
+        let pixels = |length: Pixels| (f32::from(length) * scale).round() as i32;
+        let hole = hole.map(|hole| {
+            [
+                pixels(hole.left()) - left,
+                pixels(hole.top()) - top,
+                pixels(hole.right()) - left,
+                pixels(hole.bottom()) - top,
+            ]
+        });
+        if self.hole.replace(hole) == hole {
+            return;
+        }
+        let window = self.handle.window();
+        unsafe {
+            let Some([left, top, right, bottom]) = hole else {
+                SetWindowRgn(window, None, true);
+                return;
+            };
+            // Larger than any window, so it still fits when this one changes its size.
+            let shape = CreateRectRgn(0, 0, i32::from(i16::MAX), i32::from(i16::MAX));
+            let round = (HOLE_ROUNDNESS * scale).round() as i32;
+            // The right and lower edges don't belong to it.
+            let hole = CreateRoundRectRgn(left, top, right + 1, bottom + 1, round, round);
+            CombineRgn(Some(shape), Some(shape), Some(hole), RGN_DIFF);
+            let _ = DeleteObject(HGDIOBJ(hole.0));
+            // From here on it belongs to the window.
+            SetWindowRgn(window, Some(shape), true);
+        }
     }
 
     pub fn place(&self, area: Option<Bounds<Pixels>>, scale: f32) -> bool {

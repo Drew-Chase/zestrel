@@ -13,12 +13,16 @@ mod identity;
 mod indicator;
 #[cfg(not(target_os = "macos"))]
 mod keyboard;
+mod modes;
 mod online;
 mod pages;
+#[cfg(not(target_os = "macos"))]
+mod pointer;
 mod security;
 mod session;
 mod settings;
 mod shell;
+mod shortcuts;
 mod sign_in;
 #[cfg(windows)]
 mod system_host;

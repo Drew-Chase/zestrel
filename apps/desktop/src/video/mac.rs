@@ -49,4 +49,8 @@ impl Player {
 
     /// The app draws the picture again by itself.
     pub fn again(&mut self) {}
+
+    pub fn card(&self) -> String {
+        "Apple".to_owned()
+    }
 }

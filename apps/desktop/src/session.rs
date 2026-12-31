@@ -1,23 +1,29 @@
 //! The window that shows another computer and controls it.
 
-use std::time::Duration;
+mod info;
+
+use std::time::{Duration, Instant};
 
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, AppContext, Bounds, Context, CursorStyle, Div, FocusHandle, Focusable,
     InteractiveElement, IntoElement, KeyUpEvent, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent,
     MouseUpEvent, NavigationDirection, ParentElement, Pixels, Point, Render, ScrollDelta, ScrollEvent, SharedString,
-    Size, StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window, WindowOptions, canvas, div,
-    point, prelude::FluentBuilder, px, rgb, size,
+    Size, StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, WeakEntity, Window, WindowOptions,
+    canvas, div, point, prelude::FluentBuilder, px, rgb, size,
 };
-use tokio::sync::mpsc::unbounded_channel;
+use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use uuid::Uuid;
 use zestrel_media::placed;
 use zestrel_net::{Cursor, Input, MouseButton as Button, Screen as Monitor};
+use zestrel_protocol::Control;
 use zestrel_session::{Ended, Event, Visit, keys};
 
+use self::info::{History, Sizes};
 use crate::controls::{heading, lead, main_button, small_button};
+use crate::modes;
 use crate::online::Line;
 use crate::shell::Shell;
+use crate::shortcuts::{self, Shortcut};
 use crate::video::{self, Screen};
 use crate::window_frame::{self, Framed, title_bar};
 use crate::{theme, window_options};
@@ -31,15 +37,9 @@ const LINES_PER_STEP: f32 = 3.;
 const PIXELS_PER_STEP: f32 = 60.;
 /// In the units of a wheel.
 const STEP: f32 = 120.;
-/// Gives the keyboard back on Linux, where people switch windows and workspaces with it.
-const RELEASE_KEY: &str = "k";
-const RELEASE_MODIFIERS: Modifiers = Modifiers {
-    control: true,
-    alt: true,
-    shift: true,
-    platform: false,
-    function: false,
-};
+/// How often the numbers are looked at.
+const TICK: Duration = Duration::from_millis(500);
+const INFO_GAP: Pixels = px(12.);
 
 enum State {
     Connecting,
@@ -48,6 +48,7 @@ enum State {
 }
 
 pub struct SessionWindow {
+    shell: WeakEntity<Shell>,
     device: Uuid,
     name: SharedString,
     line: Line,
@@ -68,8 +69,28 @@ pub struct SessionWindow {
     scrolled: Point<f32>,
     #[cfg(not(target_os = "macos"))]
     grab: Option<crate::keyboard::Grab>,
-    /// The user took the keyboard back, to reach this desktop's own shortcuts.
+    /// The user took mouse and keyboard back, to reach this desktop's own shortcuts.
     is_keyboard_here: bool,
+    /// Holds on to the pointer for a program that does the same over there.
+    #[cfg(not(target_os = "macos"))]
+    lock: Option<crate::pointer::Lock>,
+    /// Whether a program over there holds on to the pointer.
+    is_locked_there: bool,
+    /// What the user decided instead, until the next program does something else.
+    lock_choice: Option<bool>,
+    /// The other computer understands distances.
+    takes_distances: bool,
+    is_over_video: bool,
+    /// What the user wants to use of the other computer.
+    mode: Control,
+    /// What its owner allows.
+    allowed: Control,
+    /// What nobody over there uses right now.
+    left_over: Control,
+    is_choosing_mode: bool,
+    shows_info: bool,
+    history: History,
+    shortcuts: UnboundedSender<Shortcut>,
     /// Whether the other computer can do what Ctrl+Alt+Del does.
     takes_attention: bool,
     is_bar_wanted: bool,
@@ -78,6 +99,7 @@ pub struct SessionWindow {
     _work: Task<()>,
     _pictures: Task<()>,
     _clock: Task<()>,
+    _shortcuts: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -92,13 +114,18 @@ impl Shell {
         let Some(online) = self.online() else { return };
         let line = online.line.clone();
         let is_system_frame = self.settings.system_window_frame;
+        let (mode, shows_info) = (self.settings.mode(device), self.settings.shows_info);
+        let shell = cx.weak_entity();
         let options = WindowOptions {
             // People also watch a computer while they work on this one.
             inactive_frame_interval: None,
             ..window_options(&name, START_SIZE, MIN_SIZE, is_system_frame, cx)
         };
         let opening = gpui_kit::open_window(options, cx, move |window, cx| {
-            cx.new(|cx| SessionWindow::new(device, name.into(), line, is_system_frame, window, cx))
+            cx.new(|cx| {
+                let choices = (mode, shows_info, is_system_frame);
+                SessionWindow::new(shell, device, name.into(), line, choices, window, cx)
+            })
         });
         cx.spawn(async move |this, cx| match opening.await {
             Ok((window, _)) => {
@@ -133,10 +160,11 @@ gpui_kit::actions!(zestrel, [CloseSession]);
 
 impl SessionWindow {
     fn new(
+        shell: WeakEntity<Shell>,
         device: Uuid,
         name: SharedString,
         line: Line,
-        has_system_frame: bool,
+        (mode, shows_info, has_system_frame): (Control, bool, bool),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -154,8 +182,19 @@ impl SessionWindow {
         // Keeps the numbers in the bar fresh.
         let _clock = cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(Duration::from_secs(1)).await;
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                cx.background_executor().timer(TICK).await;
+                if this.update(cx, Self::measure).is_err() {
+                    return;
+                }
+            }
+        });
+        let (shortcuts, mut pressed) = unbounded_channel();
+        let _shortcuts = cx.spawn_in(window, async move |this, cx| {
+            while let Some(shortcut) = pressed.recv().await {
+                if this
+                    .update_in(cx, |this, window, cx| this.obey(shortcut, window, cx))
+                    .is_err()
+                {
                     return;
                 }
             }
@@ -174,7 +213,7 @@ impl SessionWindow {
             }
             let stroke = &event.keystroke;
             this.update(cx, |this, cx| {
-                if this.press(&stroke.key, stroke.modifiers, window) {
+                if this.press(&stroke.key, stroke.modifiers, window, cx) {
                     cx.stop_propagation();
                     cx.notify();
                 }
@@ -185,6 +224,7 @@ impl SessionWindow {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let mut this = Self {
+            shell,
             device,
             name,
             line,
@@ -203,6 +243,19 @@ impl SessionWindow {
             #[cfg(not(target_os = "macos"))]
             grab: None,
             is_keyboard_here: false,
+            #[cfg(not(target_os = "macos"))]
+            lock: None,
+            is_locked_there: false,
+            lock_choice: None,
+            takes_distances: false,
+            is_over_video: false,
+            mode,
+            allowed: Control::ALL,
+            left_over: Control::ALL,
+            is_choosing_mode: false,
+            shows_info,
+            history: History::default(),
+            shortcuts,
             takes_attention: false,
             is_bar_wanted: false,
             has_system_frame,
@@ -210,6 +263,7 @@ impl SessionWindow {
             _work: Task::ready(()),
             _pictures,
             _clock,
+            _shortcuts,
             _subscriptions: vec![keys, activation],
         };
         this.start(window, cx);
@@ -221,6 +275,9 @@ impl SessionWindow {
         self.takes_attention = false;
         self.state = State::Connecting;
         self.is_keyboard_here = false;
+        (self.is_locked_there, self.lock_choice, self.takes_distances) = (false, None, false);
+        (self.allowed, self.left_over) = (Control::ALL, Control::ALL);
+        self.history = History::default();
         let (line, device) = (self.line.clone(), self.device);
         let player = self.screen.player();
         self._work = cx.spawn_in(window, async move |this, cx| {
@@ -252,6 +309,9 @@ impl SessionWindow {
         match event {
             Event::Connected => {
                 self.state = State::Connected;
+                if let Some(visit) = &self.visit {
+                    visit.use_only(self.mode);
+                }
                 // Full screen doesn't only begin with our own button.
                 #[cfg(target_os = "linux")]
                 std::thread::spawn(crate::hyprland::keep_hdr);
@@ -261,8 +321,24 @@ impl SessionWindow {
                 self.monitors = screens;
                 self.shown = shown;
             }
-            Event::Cursor(cursor) => self.cursor = pointer(cursor).unwrap_or(self.cursor),
+            // A new look would make a hidden pointer visible.
+            Event::Cursor(cursor) if !self.has_lock() => self.cursor = pointer(cursor).unwrap_or(self.cursor),
+            Event::Cursor(_) => {}
             Event::TakesAttention => self.takes_attention = true,
+            Event::Offers { relative_mouse, .. } => {
+                self.takes_distances = relative_mouse;
+                self.follow_focus(window);
+            }
+            Event::Lock(is_locked) => {
+                self.is_locked_there = is_locked;
+                self.lock_choice = None;
+                self.follow_focus(window);
+            }
+            Event::Allowed(allowed) => {
+                self.allowed = allowed;
+                self.follow_focus(window);
+            }
+            Event::Paused(left_over) => self.left_over = left_over,
             Event::Ended(ended) => self.end(reason(ended), window, cx),
         }
         cx.notify();
@@ -310,18 +386,116 @@ impl SessionWindow {
         }
     }
 
-    /// The other computer gets the keyboard only while this window has it.
-    fn follow_focus(&mut self, window: &Window) {
-        let has_keyboard = window.is_window_active() && self.is_live() && !self.is_keyboard_here;
-        #[cfg(not(target_os = "macos"))]
-        match (has_keyboard, &self.grab, &self.visit) {
-            (true, None, Some(visit)) => {
-                let sender = visit.sender();
-                self.grab = crate::keyboard::Grab::new(window, move |input| sender.act(input));
-            }
-            (false, Some(_), _) => self.grab = None,
-            _ => {}
+    /// What works on the other computer, as far as this window knows.
+    fn uses(&self) -> Control {
+        self.mode.and(self.allowed)
+    }
+
+    fn measure(&mut self, cx: &mut Context<Self>) {
+        if let Some(info) = self.visit.as_ref().filter(|_| self.is_live()).and_then(Visit::info) {
+            self.history.add(info, Instant::now());
+            cx.notify();
         }
+    }
+
+    fn obey(&mut self, shortcut: Shortcut, window: &mut Window, cx: &mut Context<Self>) {
+        match shortcut {
+            Shortcut::Free => {
+                self.is_keyboard_here = true;
+                self.follow_focus(window);
+            }
+            Shortcut::Lock if self.takes_distances => {
+                self.lock_choice = Some(!self.wants_lock());
+                self.is_keyboard_here = false;
+                self.follow_focus(window);
+            }
+            Shortcut::Lock => {}
+            Shortcut::Info => self.toggle_info(cx),
+        }
+        cx.notify();
+    }
+
+    fn toggle_info(&mut self, cx: &mut Context<Self>) {
+        self.shows_info ^= true;
+        let shows_info = self.shows_info;
+        self.remember(cx, move |settings| settings.shows_info = shows_info);
+        cx.notify();
+    }
+
+    fn use_only(&mut self, mode: Control, window: &mut Window, cx: &mut Context<Self>) {
+        (self.mode, self.is_choosing_mode) = (mode, false);
+        if let Some(visit) = &self.visit {
+            visit.use_only(mode);
+        }
+        self.follow_focus(window);
+        let device = self.device;
+        self.remember(cx, move |settings| settings.set_mode(device, mode));
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn remember(&self, cx: &mut Context<Self>, change: impl FnOnce(&mut crate::settings::Settings)) {
+        let saved = self.shell.update(cx, |shell, cx| {
+            change(&mut shell.settings);
+            shell.save_settings(cx);
+        });
+        if saved.is_err() {
+            tracing::debug!("the app is ending, so nothing is remembered");
+        }
+    }
+
+    fn wants_lock(&self) -> bool {
+        self.lock_choice.unwrap_or(self.is_locked_there)
+    }
+
+    fn has_lock(&self) -> bool {
+        #[cfg(not(target_os = "macos"))]
+        return self.lock.is_some();
+        #[cfg(target_os = "macos")]
+        false
+    }
+
+    /// The other computer gets mouse and keyboard only while this window has them.
+    fn follow_focus(&mut self, window: &Window) {
+        let has_focus = window.is_window_active() && self.is_live() && !self.is_keyboard_here;
+        let has_keyboard = has_focus && self.uses().keyboard;
+        #[cfg(not(target_os = "macos"))]
+        {
+            match (has_keyboard, &self.grab, &self.visit) {
+                (true, None, Some(visit)) => {
+                    let (sender, shortcuts) = (visit.sender(), self.shortcuts.clone());
+                    let finder = std::sync::Mutex::new(shortcuts::Finder::default());
+                    self.grab = crate::keyboard::Grab::new(window, move |input| {
+                        if let Input::Key { key, is_down } = input {
+                            let mut finder = finder.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                            match finder.look(key, is_down) {
+                                shortcuts::Found::Nothing => {}
+                                shortcuts::Found::Rest => return,
+                                shortcuts::Found::Shortcut(shortcut) => {
+                                    let _ = shortcuts.send(shortcut);
+                                    return;
+                                }
+                            }
+                        }
+                        sender.act(input);
+                    });
+                }
+                (false, Some(_), _) => self.grab = None,
+                _ => {}
+            }
+            let is_locked =
+                has_focus && self.uses().mouse && self.takes_distances && self.is_over_video && self.wants_lock();
+            match (is_locked, &self.lock, &self.visit) {
+                (true, None, Some(visit)) => {
+                    let sender = visit.sender();
+                    self.lock = crate::pointer::Lock::new(window, move |input| sender.act(input));
+                }
+                (false, Some(_), _) => self.lock = None,
+                _ => {}
+            }
+        }
+        #[cfg(target_os = "macos")]
+        let _ = &self.shortcuts;
         if !has_keyboard {
             self.modifiers = Modifiers::default();
             self.act(Input::ReleaseAll);
@@ -338,24 +512,23 @@ impl SessionWindow {
 
     /// Whether the app has to pass on what it hears about keys.
     fn passes_keys(&self) -> bool {
-        !self.has_grab() && !self.is_keyboard_here
+        !self.has_grab() && !self.is_keyboard_here && self.uses().keyboard
     }
 
     /// Returns whether the other computer got the key.
-    fn press(&mut self, name: &str, modifiers: Modifiers, window: &Window) -> bool {
-        if !self.is_live() || self.is_keyboard_here {
+    fn press(&mut self, name: &str, modifiers: Modifiers, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.is_live() {
             return false;
-        }
-        if cfg!(target_os = "linux") && name.eq_ignore_ascii_case(RELEASE_KEY) && modifiers == RELEASE_MODIFIERS {
-            self.is_keyboard_here = true;
-            self.follow_focus(window);
-            return true;
         }
         if self.has_grab() {
             // The other computer already has it, so the app must not react as well.
             return true;
         }
-        if !self.focus.is_focused(window) {
+        if let Some(shortcut) = shortcuts::from_name(name, modifiers) {
+            self.obey(shortcut, window, cx);
+            return true;
+        }
+        if !self.passes_keys() || !self.focus.is_focused(window) {
             return false;
         }
         self.hold(modifiers);
@@ -415,6 +588,15 @@ impl SessionWindow {
     }
 
     fn move_to(&mut self, position: Point<Pixels>) {
+        #[cfg(not(target_os = "macos"))]
+        if let Some(lock) = &self.lock {
+            // The distances say it all, and they have to arrive before a click does.
+            lock.flush();
+            return;
+        }
+        if !self.uses().mouse {
+            return;
+        }
         let Some(monitor) = self.monitors.iter().find(|monitor| monitor.id == self.shown) else {
             return;
         };
@@ -425,6 +607,9 @@ impl SessionWindow {
 
     fn click(&mut self, position: Point<Pixels>, button: MouseButton, is_down: bool) {
         self.move_to(position);
+        if !self.uses().mouse {
+            return;
+        }
         let button = match button {
             MouseButton::Left => Button::Left,
             MouseButton::Right => Button::Right,
@@ -437,6 +622,9 @@ impl SessionWindow {
 
     fn scroll(&mut self, event: &ScrollEvent) {
         self.move_to(event.position);
+        if !self.uses().mouse {
+            return;
+        }
         let steps = match event.delta {
             ScrollDelta::Lines(lines) => point(lines.x / LINES_PER_STEP, lines.y / LINES_PER_STEP),
             ScrollDelta::Pixels(pixels) => point(
@@ -481,15 +669,16 @@ impl SessionWindow {
     }
 
     fn bar(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let quality = self.visit.as_ref().filter(|_| self.is_live()).and_then(Visit::quality);
-        let quality = quality.map(|(time, is_relayed)| {
-            let way = if is_relayed { ", through the relay" } else { "" };
+        let quality = self.history.last().filter(|_| self.is_live()).map(|info| {
+            let way = if info.is_relayed { ", through the relay" } else { "" };
             div()
                 .flex_none()
                 .text_size(px(12.))
                 .text_color(theme::haze())
-                .child(format!("{} ms{way}", time.as_millis()))
+                .child(format!("{} ms{way}", info.round_trip.as_millis()))
         });
+        // The choices need the room of everything else.
+        let is_live = self.is_live() && !self.is_choosing_mode;
         let name = div()
             .pl(px(18.))
             .min_w_0()
@@ -500,11 +689,12 @@ impl SessionWindow {
             .monitors
             .iter()
             .enumerate()
-            .filter(|_| self.is_live() && self.monitors.len() > 1);
+            .filter(|_| is_live && self.monitors.len() > 1);
         let monitors: Vec<_> = monitors
             .map(|(index, monitor)| {
                 let id = monitor.id.clone();
-                bar_button(("monitor", index), format!("Screen {}", index + 1))
+                bar_button(("monitor", index), (index + 1).to_string())
+                    .aria_label(format!("Screen {}", index + 1))
                     .when(monitor.id == self.shown, |button| {
                         button.bg(theme::sunrise()).text_color(theme::chalk())
                     })
@@ -522,15 +712,27 @@ impl SessionWindow {
             .items_center()
             .gap(px(6.))
             .px(px(10.))
+            .children(self.modes(cx))
             .children(monitors)
-            .when(self.is_live() && self.takes_attention, |controls| {
+            .when(is_live && self.takes_attention, |controls| {
                 controls.child(
                     bar_button("attention", "Ctrl+Alt+Del")
                         .on_click(cx.listener(|this, _, window, cx| this.ask_attention(window, cx)))
                         .test_support(),
                 )
             })
-            .when(self.is_live(), |controls| {
+            .when(is_live, |controls| {
+                controls.child(
+                    bar_button("info", "Info")
+                        .when(self.shows_info, |button| button.bg(theme::sunrise()))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.toggle_info(cx);
+                            this.focus.focus(window, cx);
+                        }))
+                        .test_support(),
+                )
+            })
+            .when(is_live, |controls| {
                 controls.child(
                     bar_button("full screen", size)
                         .on_click(cx.listener(|this, _, window, cx| this.toggle_fullscreen(window, cx)))
@@ -542,16 +744,13 @@ impl SessionWindow {
                     .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)))
                     .test_support(),
             );
-        let hint = (cfg!(target_os = "linux") && self.is_live()).then(|| {
+        let hint = self.hint().filter(|_| self.is_live()).map(|hint| {
             div()
                 .min_w_0()
                 .truncate()
                 .text_size(px(12.))
                 .text_color(theme::haze())
-                .child(match self.is_keyboard_here {
-                    true => "Click the picture to use the keyboard there",
-                    false => "Ctrl+Alt+Shift+K frees the keyboard",
-                })
+                .child(hint)
         });
         let handle = div().gap(px(12.)).child(name).children(quality).children(hint);
         match self.has_system_frame || window.is_fullscreen() {
@@ -565,8 +764,84 @@ impl SessionWindow {
         }
     }
 
+    /// The most important thing to know right now.
+    fn hint(&self) -> Option<&'static str> {
+        let uses = self.uses();
+        let waits = Control {
+            mouse: uses.mouse && !self.left_over.mouse,
+            keyboard: uses.keyboard && !self.left_over.keyboard,
+        };
+        Some(match waits {
+            _ if self.is_keyboard_here => "Click the picture to go on over there",
+            Control { keyboard: true, .. } => "Paused while someone uses the mouse there",
+            Control { mouse: true, .. } => "Your mouse is paused while someone uses the one there",
+            _ if self.has_lock() => "Ctrl+Alt+Shift+K frees the mouse",
+            _ if self.allowed == Control::NOTHING => "The owner lets you watch",
+            _ if !self.allowed.keyboard => "The owner lets you use the mouse",
+            _ if !self.allowed.mouse => "The owner lets you use the keyboard",
+            _ if cfg!(target_os = "linux") && uses.keyboard => "Ctrl+Alt+Shift+K frees the keyboard",
+            _ => return None,
+        })
+    }
+
+    /// What to use of the other computer: one button, or all choices once it was clicked.
+    fn modes(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if !self.is_live() || self.allowed == Control::NOTHING {
+            return Vec::new();
+        }
+        let this = cx.weak_entity();
+        let choose = move |mode, window: &mut Window, cx: &mut App| {
+            this.update(cx, |this, cx| this.use_only(mode, window, cx)).ok();
+        };
+        match self.is_choosing_mode {
+            true => modes::choices("there", self.uses(), self.allowed, choose)
+                .map(IntoElement::into_any_element)
+                .collect(),
+            false => vec![
+                modes::opener("mode", modes::name(self.uses()), false)
+                    .px(px(10.))
+                    .py(px(2.))
+                    .text_size(px(12.))
+                    .line_height(px(16.))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.is_choosing_mode = true;
+                        cx.notify();
+                    }))
+                    .test_support()
+                    .into_any_element(),
+            ],
+        }
+    }
+
+    fn info_panel(&self, window: &Window) -> gpui_kit::Stateful<Div> {
+        let scale = window.scale_factor();
+        let pixels = |length: Pixels| (f32::from(length) * scale).round() as u32;
+        let monitor = self.monitors.iter().find(|monitor| monitor.id == self.shown);
+        let sizes = Sizes {
+            monitor: monitor.map(|monitor| (monitor.width, monitor.height)),
+            here: (pixels(self.area.size.width), pixels(self.area.size.height)),
+        };
+        info::panel(&self.history, &sizes)
+    }
+
+    /// Puts the panel on the picture, and cuts it out of the window that covers it.
+    fn info_place(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let this = cx.entity();
+        let watch_area = canvas(
+            move |area, window, cx| {
+                let scale = window.scale_factor();
+                this.read(cx).screen.open(Some(area), scale);
+            },
+            |_, (), _, _| {},
+        );
+        div().absolute().top(INFO_GAP).left(INFO_GAP).child(
+            self.info_panel(window)
+                .child(watch_area.absolute().inset_0().size_full()),
+        )
+    }
+
     /// The other computer's screen, which takes mouse and keyboard.
-    fn video(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn video(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let this = cx.entity();
         let watch_area = canvas(
             move |area, window, cx| {
@@ -574,6 +849,9 @@ impl SessionWindow {
                 this.update(cx, |this, _| {
                     this.area = area;
                     let is_visible = this.is_live();
+                    if !this.shows_info {
+                        this.screen.open(None, scale);
+                    }
                     if this.screen.place(is_visible.then_some(area), scale)
                         && let Some(visit) = &this.visit
                     {
@@ -587,6 +865,9 @@ impl SessionWindow {
             this.focus.focus(window, cx);
             if std::mem::take(&mut this.is_keyboard_here) {
                 this.follow_focus(window);
+                cx.notify();
+            }
+            if std::mem::take(&mut this.is_choosing_mode) {
                 cx.notify();
             }
             // The app doesn't always hear when shift or control is let go, for example while another window is active.
@@ -604,14 +885,23 @@ impl SessionWindow {
             .min_h_0()
             .w_full()
             .bg(rgb(0x000000))
-            .cursor(self.cursor)
+            .cursor(if self.uses().mouse {
+                self.cursor
+            } else {
+                CursorStyle::Arrow
+            })
+            .on_hover(cx.listener(|this, is_over, window, _| {
+                this.is_over_video = *is_over;
+                this.follow_focus(window);
+            }))
             .on_any_mouse_down(pressed)
             .on_mouse_move(cx.listener(|this, event: &gpui_kit::MouseMoveEvent, _, _| this.move_to(event.position)))
             .on_scroll(cx.listener(|this, event, _, _| this.scroll(event)))
             .on_key_up(cx.listener(|this, event, _, _| this.release(event)))
             .on_modifiers_changed(cx.listener(|this, event, _, _| this.change_modifiers(event)))
             .child(watch_area.absolute().size_full())
-            .children(self.picture.as_ref().map(video::draw));
+            .children(self.picture.as_ref().map(video::draw))
+            .children(self.shows_info.then(|| self.info_place(window, cx)));
         // Also when the pointer left the video while dragging.
         [
             MouseButton::Left,
@@ -734,7 +1024,7 @@ impl Render for SessionWindow {
         let has_bar = !window.is_fullscreen() || self.is_bar_wanted;
         let bar = has_bar.then(|| self.bar(window, cx));
         let content = match self.is_live() {
-            true => self.video(cx),
+            true => self.video(window, cx),
             false => self.message(cx),
         };
         div()

@@ -58,6 +58,10 @@ pub struct Shell {
     /// Windows that show other computers.
     pub(crate) sessions: HashMap<Uuid, AnyWindowHandle>,
     pub(crate) has_indicator: bool,
+    /// How the user wants to see the current guest. The next one starts over.
+    pub(crate) banner: crate::indicator::Banner,
+    /// The computer whose modes are open, and the friend if they are about one.
+    pub(crate) choosing: Option<(Uuid, Option<Uuid>)>,
     #[cfg(windows)]
     pub(crate) system_host: crate::system_host::SystemHost,
     #[cfg(not(target_os = "macos"))]
@@ -104,11 +108,18 @@ pub fn start(#[cfg(not(target_os = "macos"))] claim: background::Claim, cx: &mut
                 shell.empty_window();
             }
         });
-        if cx.windows().is_empty() && !shell.read(cx).stays_in_background() {
-            cx.quit();
-        }
+        quit_if_unneeded(&shell, cx);
     })
     .detach();
+}
+
+/// A guest keeps the app going, also when its banner is closed.
+fn quit_if_unneeded(shell: &Entity<Shell>, cx: &mut App) {
+    let shell = shell.read(cx);
+    let is_needed = shell.stays_in_background() || shell.guest().is_some();
+    if cx.windows().is_empty() && !is_needed {
+        cx.quit();
+    }
 }
 
 /// Opens the main window, or brings it to the front. Not while the shell is being updated.
@@ -171,6 +182,8 @@ impl Shell {
             identity: None,
             sessions: HashMap::new(),
             has_indicator: false,
+            banner: Default::default(),
+            choosing: None,
             #[cfg(windows)]
             system_host: crate::system_host::SystemHost::follow(cx),
             #[cfg(not(target_os = "macos"))]
@@ -192,6 +205,7 @@ impl Shell {
             while let Some(request) = requests.recv().await {
                 cx.update(|cx| match request {
                     background::Request::Open => show_main_window(cx),
+                    background::Request::Dismiss => cx.global::<Main>().0.read(cx).dismiss_guests(),
                     background::Request::Quit => cx.quit(),
                 });
             }
@@ -205,13 +219,21 @@ impl Shell {
         self.window != MainWindow::Closed
     }
 
-    /// Whether others may connect, so the app goes on without windows.
+    /// Whether the app goes on without windows. Whoever is signed out has nothing to wait for.
     fn stays_in_background(&self) -> bool {
-        self.settings.may_be_controlled && self.online().is_some_and(|online| online.can_host)
+        // Macs have no icon yet to come back from.
+        cfg!(not(target_os = "macos")) && self.settings.stays_in_background && self.online().is_some()
+    }
+
+    /// The last guest is gone, whose banner was closed.
+    pub(crate) fn may_quit(&self, cx: &mut Context<Self>) {
+        let shell = cx.entity();
+        cx.defer(move |cx| quit_if_unneeded(&shell, cx));
     }
 
     pub(crate) fn open(&mut self, page: Page, cx: &mut Context<Self>) {
         self.page = page;
+        self.choosing = None;
         self.forget_problem();
         #[cfg(windows)]
         self.look_for_system_host();

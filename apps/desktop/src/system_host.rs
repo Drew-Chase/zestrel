@@ -6,6 +6,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::watch;
 use uuid::Uuid;
 use zestrel_client::Error;
+use zestrel_protocol::Control;
 use zestrel_session::Guest;
 use zestrel_system::{Answer, FromApp, FromHost, find_host};
 
@@ -47,6 +48,7 @@ impl SystemHost {
                             device: Uuid::nil(),
                             name,
                             owner: owner.clone(),
+                            control: Control::ALL,
                         })
                         .collect();
                     shell.indicate(cx);

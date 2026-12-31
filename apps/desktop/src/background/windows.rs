@@ -20,6 +20,7 @@ use crate::assets;
 use crate::identity::program_name;
 
 const OPEN: &str = "open";
+const DISMISS: &str = "dismiss";
 const QUIT: &str = "quit";
 /// Windows starts everything listed here when the user signs in.
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -80,6 +81,8 @@ pub fn claim() -> Option<Claim> {
 /// The icon beside the clock. It goes away when this is dropped.
 pub struct Presence {
     icon: Option<TrayIcon>,
+    /// Only works while somebody is connected.
+    dismiss: MenuItem,
 }
 
 impl Presence {
@@ -97,13 +100,15 @@ impl Presence {
                 }
             });
         }
-        let icon = icon(sender)
+        let dismiss = MenuItem::with_id(DISMISS, "Disconnect", false, None);
+        let icon = icon(sender, &dismiss)
             .inspect_err(|error| tracing::warn!("no icon beside the clock: {error}"))
             .ok();
-        (Self { icon }, requests)
+        (Self { icon, dismiss }, requests)
     }
 
     pub fn describe(&self, state: Option<&str>) {
+        self.dismiss.set_enabled(state.is_some());
         let text = match state {
             Some(state) => format!("{NAME}: {state}"),
             None => NAME.to_owned(),
@@ -114,11 +119,12 @@ impl Presence {
     }
 }
 
-fn icon(sender: UnboundedSender<Request>) -> anyhow::Result<TrayIcon> {
+fn icon(sender: UnboundedSender<Request>, dismiss: &MenuItem) -> anyhow::Result<TrayIcon> {
     let picture = image::load_from_memory(assets::ICON)?.into_rgba8();
     let (width, height) = picture.dimensions();
     let menu = Menu::with_items(&[
         &MenuItem::with_id(OPEN, format!("Open {NAME}"), true, None),
+        dismiss,
         &MenuItem::with_id(QUIT, format!("Quit {NAME}"), true, None),
     ])?;
     let clicks = sender.clone();
@@ -133,7 +139,11 @@ fn icon(sender: UnboundedSender<Request>) -> anyhow::Result<TrayIcon> {
         }
     }));
     MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
-        let _ = sender.send(if event.id == QUIT { Request::Quit } else { Request::Open });
+        let _ = sender.send(match event.id.0.as_str() {
+            DISMISS => Request::Dismiss,
+            QUIT => Request::Quit,
+            _ => Request::Open,
+        });
     })));
     Ok(TrayIconBuilder::new()
         .with_icon(Icon::from_rgba(picture.into_raw(), width, height)?)

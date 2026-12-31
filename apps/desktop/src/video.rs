@@ -92,6 +92,16 @@ impl Screen {
         false
     }
 
+    /// Lets what the app draws in this area show through the picture.
+    pub fn open(&self, hole: Option<Bounds<Pixels>>, scale: f32) {
+        #[cfg(windows)]
+        if let Some(window) = &self.window {
+            window.open(hole, scale);
+        }
+        #[cfg(not(windows))]
+        let _ = (hole, scale);
+    }
+
     /// Waits until nothing draws any more, so the window can go away. The video has to be stopped before.
     pub fn finish(&self) {
         let start = Instant::now();
@@ -118,5 +128,9 @@ impl Show for Player {
 
     fn again(&mut self) {
         self.player.again();
+    }
+
+    fn card(&self) -> String {
+        self.player.card()
     }
 }

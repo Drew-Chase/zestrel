@@ -52,6 +52,10 @@ impl Player {
         })
     }
 
+    pub fn card(&self) -> String {
+        self.gpu.name().to_owned()
+    }
+
     pub fn show(&mut self, frame: &Frame, is_late: bool) -> Result<()> {
         let header = frame.header;
         let format = VideoFormat {

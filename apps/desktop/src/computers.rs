@@ -7,13 +7,13 @@ use gpui_kit::{
     StatefulInteractiveElement, Styled, TestSupportExt, Window, div, prelude::FluentBuilder, px, rgb, rgba, svg,
 };
 use uuid::Uuid;
-use zestrel_protocol::{Device, SharedDevice};
+use zestrel_protocol::{Control, Device, SharedDevice};
 
 use crate::account::{Online, last_seen};
 use crate::controls::{card, card_title, field, heading, lead, note, page, problem, small_button, small_main_button};
 use crate::indicator::said_of;
 use crate::shell::{Page, Shell};
-use crate::{assets, theme};
+use crate::{assets, modes, theme};
 
 const CARD_WIDTH: f32 = 304.;
 const GAP: f32 = 12.;
@@ -50,7 +50,7 @@ impl Shell {
         let shared_cards: Vec<_> = online
             .into_iter()
             .flat_map(|online| shared.iter().map(move |device| (online, device)))
-            .map(|(online, device)| shared_computer(online, device, cx))
+            .map(|(online, device)| self.shared_computer(online, device, cx).into_any_element())
             .collect();
         let is_short = devices.is_none_or(|devices| devices.len() < 3) && shared.is_empty();
         page()
@@ -90,6 +90,7 @@ impl Shell {
     ) -> impl IntoElement + use<> {
         let is_this = device.id == online.session.device;
         let is_reachable = device.online && online.is_connected;
+        let may_connect = !is_this && is_reachable && device.accepts_sessions;
         let system = match is_this {
             true => format!("{}, this computer", device.system),
             false => device.system.to_string(),
@@ -128,9 +129,8 @@ impl Shell {
                 .child(cancel(cx))
         } else {
             let (renamed, removed) = (device.clone(), device.id);
-            let may_connect = !is_this && is_reachable && device.accepts_sessions;
             actions
-                .children(may_connect.then(|| connect_button(device.id, &device.name, cx)))
+                .children(may_connect.then(|| self.connect_buttons(device.id, &device.name, Control::ALL, cx)))
                 .child(
                     small_button(id("rename"), "Rename")
                         .aria_label(format!("Rename {}", device.name))
@@ -186,6 +186,100 @@ impl Shell {
             .children(friends)
             .children(guest)
             .child(actions)
+            .children(
+                may_connect
+                    .then(|| self.mode_choices(device.id, Control::ALL, cx))
+                    .flatten(),
+            )
+    }
+
+    /// A friend's computer. Only its owner can rename or remove it.
+    fn shared_computer(
+        &self,
+        online: &Online,
+        device: &SharedDevice,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let is_reachable = device.online && online.is_connected;
+        let may_connect = is_reachable && device.accepts_sessions;
+        let buttons = may_connect.then(|| {
+            let buttons = self.connect_buttons(device.id, &device.name, device.control, cx);
+            div().flex().child(buttons)
+        });
+        card()
+            .flex_none()
+            .w(px(CARD_WIDTH))
+            .gap(px(10.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(tile(is_reachable))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(card_title(device.name.clone()))
+                            .child(note(device.owner.clone()).truncate()),
+                    ),
+            )
+            .child(presence(online.is_connected, device.online, device.last_seen))
+            .children(buttons)
+            .children(
+                may_connect
+                    .then(|| self.mode_choices(device.id, device.control, cx))
+                    .flatten(),
+            )
+    }
+
+    /// Connects, and next to it opens what to use there.
+    fn connect_buttons(&self, device: Uuid, name: &str, limit: Control, cx: &mut Context<Self>) -> Div {
+        let id = |action: &'static str| ElementId::NamedInteger(action.into(), device.as_u128() as u64);
+        let mode = self.settings.mode(device).and(limit);
+        let label = match (mode.mouse, mode.keyboard) {
+            (true, true) => "Connect",
+            (true, false) => "Connect, mouse only",
+            (false, true) => "Connect, keyboard only",
+            (false, false) => "Connect, view only",
+        };
+        let (opened, name) = (Some((device, None)), name.to_owned());
+        let is_open = self.choosing == opened;
+        let connect = small_main_button(id("connect"), label)
+            .aria_label(format!("{label} to {name}"))
+            .on_click(cx.listener(move |shell, _, _, cx| shell.connect(device, name.clone(), cx)))
+            .test_support();
+        // Who may only watch has nothing to choose.
+        let opener = (limit != Control::NOTHING).then(|| {
+            modes::opener(id("mode"), "", is_open)
+                .aria_label("What to use there")
+                .px(px(6.))
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    shell.choosing = opened.filter(|_| !is_open);
+                    cx.notify();
+                }))
+                .test_support()
+        });
+        div().flex().gap(px(4.)).child(connect).children(opener)
+    }
+
+    fn mode_choices(&self, device: Uuid, limit: Control, cx: &mut Context<Self>) -> Option<Div> {
+        if self.choosing != Some((device, None)) {
+            return None;
+        }
+        let shell = cx.weak_entity();
+        let choose = move |mode, _: &mut Window, cx: &mut gpui_kit::App| {
+            shell
+                .update(cx, |shell, cx| {
+                    shell.settings.set_mode(device, mode);
+                    shell.choosing = None;
+                    shell.save_settings(cx);
+                    cx.notify();
+                })
+                .ok();
+        };
+        let choices = modes::choices(device, self.settings.mode(device).and(limit), limit, choose);
+        Some(div().flex().flex_wrap().gap(px(6.)).children(choices))
     }
 }
 
@@ -196,41 +290,6 @@ fn cards_of<T: IntoElement>(cards: Vec<T>) -> Div {
         .gap(px(GAP))
         .max_w(px(2. * CARD_WIDTH + GAP))
         .children(cards)
-}
-
-/// A friend's computer. Only its owner can rename or remove it.
-fn shared_computer(online: &Online, device: &SharedDevice, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
-    let is_reachable = device.online && online.is_connected;
-    let may_connect = is_reachable && device.accepts_sessions;
-    card()
-        .flex_none()
-        .w(px(CARD_WIDTH))
-        .gap(px(10.))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .child(tile(is_reachable))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(card_title(device.name.clone()))
-                        .child(note(device.owner.clone()).truncate()),
-                ),
-        )
-        .child(presence(online.is_connected, device.online, device.last_seen))
-        .children(may_connect.then(|| div().flex().child(connect_button(device.id, &device.name, cx))))
-}
-
-fn connect_button(device: Uuid, name: &str, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
-    let id = ElementId::NamedInteger("connect".into(), device.as_u128() as u64);
-    let name = name.to_owned();
-    small_main_button(id, "Connect")
-        .aria_label(format!("Connect to {name}"))
-        .on_click(cx.listener(move |shell, _, _, cx| shell.connect(device, name.clone(), cx)))
-        .test_support()
 }
 
 fn tile(is_reachable: bool) -> Div {

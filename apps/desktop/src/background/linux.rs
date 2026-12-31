@@ -139,6 +139,7 @@ struct Icon {
     sender: UnboundedSender<Request>,
     picture: Vec<ksni::Icon>,
     title: String,
+    has_guest: bool,
 }
 
 impl ksni::Tray for Icon {
@@ -177,10 +178,12 @@ impl ksni::Tray for Icon {
             }
             .into()
         };
-        vec![
-            item(format!("Open {NAME}"), Request::Open),
-            item(format!("Quit {NAME}"), Request::Quit),
-        ]
+        let mut all = vec![item(format!("Open {NAME}"), Request::Open)];
+        if self.has_guest {
+            all.push(item(format!("Disconnect. {}", self.title), Request::Dismiss));
+        }
+        all.push(item(format!("Quit {NAME}"), Request::Quit));
+        all
     }
 }
 
@@ -206,7 +209,7 @@ impl Presence {
             None => NAME.to_owned(),
         };
         if let Some(icon) = &self.icon {
-            icon.update(|icon| icon.title = title);
+            icon.update(|icon| (icon.title, icon.has_guest) = (title, state.is_some()));
         }
     }
 }
@@ -236,6 +239,7 @@ fn icon(sender: UnboundedSender<Request>) -> anyhow::Result<Handle<Icon>> {
             data,
         }],
         title: NAME.to_owned(),
+        has_guest: false,
     };
     // When signing in, the panel may start after this app.
     Ok(icon.assume_sni_available(true).spawn()?)
