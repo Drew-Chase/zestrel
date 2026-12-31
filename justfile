@@ -73,7 +73,7 @@ db-reset: db-down db-up
 [linux]
 linux-deps:
     sudo apt-get update
-    sudo apt-get install --yes --no-install-recommends build-essential pkg-config libfontconfig-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
+    sudo apt-get install --yes --no-install-recommends build-essential cmake pkg-config libfontconfig-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
 
 [doc("Removes build output")]
 [group("develop")]

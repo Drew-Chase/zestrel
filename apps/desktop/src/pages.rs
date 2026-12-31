@@ -131,6 +131,16 @@ impl Shell {
                     ))
                 })
                 .child(switch(
+                    "Share this computer's sound",
+                    "Visitors hear what it plays. Your speakers go on".into(),
+                    self.settings.shares_sound,
+                    |shell, _| {
+                        shell.settings.shares_sound ^= true;
+                        shell.rule();
+                    },
+                    cx,
+                ))
+                .child(switch(
                     START_WITH_SYSTEM,
                     "In the background, so this computer can be reached".into(),
                     self.settings.starts_with_system,

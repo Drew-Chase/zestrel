@@ -32,6 +32,9 @@ pub struct Settings {
     pub modes: BTreeMap<Uuid, Control>,
     /// Shows how a session is going.
     pub shows_info: bool,
+    /// How loud other computers are here, in percent.
+    pub volume: u8,
+    pub is_muted: bool,
 }
 
 impl Default for Settings {
@@ -48,6 +51,8 @@ impl Default for Settings {
             shares_sound: rules.shares_sound,
             modes: BTreeMap::new(),
             shows_info: false,
+            volume: 100,
+            is_muted: false,
         }
     }
 }

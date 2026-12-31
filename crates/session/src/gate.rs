@@ -55,6 +55,10 @@ impl Gate {
         *self.limit.borrow()
     }
 
+    pub fn shares_sound(&self) -> bool {
+        self.rules.borrow().shares_sound
+    }
+
     pub fn wanted(&self) -> Control {
         self.limit().and(self.mode)
     }

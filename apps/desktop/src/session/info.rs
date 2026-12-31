@@ -65,12 +65,12 @@ impl History {
     }
 }
 
-fn milliseconds(info: &Info) -> f32 {
+pub fn milliseconds(info: &Info) -> f32 {
     info.round_trip.as_secs_f32() * 1000.
 }
 
 /// Neighbors answer in less than a millisecond.
-fn short(milliseconds: f32) -> String {
+pub fn short(milliseconds: f32) -> String {
     let digits = usize::from(milliseconds < 10.);
     format!("{milliseconds:.digits$} ms")
 }

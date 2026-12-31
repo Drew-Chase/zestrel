@@ -16,6 +16,7 @@ zestrel_media.workspace = true
 zestrel_net.workspace = true
 zestrel_protocol.workspace = true
 zestrel_session.workspace = true
+zestrel_sound.workspace = true
 anyhow = "1"
 directories = "6"
 gethostname = "1"

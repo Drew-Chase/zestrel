@@ -20,6 +20,7 @@ Games, and more say in who controls what.
   turned off in the settings.
 - The Info button, or Ctrl+Alt+Shift+I, shows how a session is going: a graph of the latency, the data going each way,
   resolutions, pictures per second, losses and graphics cards.
+- Sound: you hear the other computer, with volume and mute in the bar of the session. Its owner can turn that off.
 - "Disconnect" in the menu of the icon beside the clock.
 
 ### Changed

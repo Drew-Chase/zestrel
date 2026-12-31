@@ -9,7 +9,7 @@ use tokio::time::timeout;
 use uuid::Uuid;
 use zestrel_net::{Cursor, Frame, FrameHeader, Input, Network, Numbers, SecretKey, ToViewer, send_frame};
 use zestrel_protocol::{Control, RelayPass, Route, Visitor};
-use zestrel_session::{Desk, Ended, Event, Guest, Host, Rules, Show, Stage, Visit, Wish};
+use zestrel_session::{Desk, Ears, Ended, Event, Guest, Host, Rules, Show, Stage, Visit, Wish};
 
 const LIMIT: Duration = Duration::from_secs(20);
 
@@ -47,6 +47,22 @@ impl Desk for Pretend {
             std::thread::sleep(Duration::from_millis(5));
         }
         Ok(())
+    }
+
+    fn has_sound(&self) -> bool {
+        true
+    }
+
+    fn listen(&self, mut send: Ears) -> Result<Box<dyn Send>> {
+        struct Ending(#[expect(dead_code, reason = "it only has to go away")] std::sync::mpsc::Sender<()>);
+        let (ending, has_ended) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            while has_ended.try_recv() == Err(std::sync::mpsc::TryRecvError::Empty) {
+                send(b"music");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        Ok(Box::new(Ending(ending)))
     }
 
     fn act(&self, input: Input) {
@@ -134,6 +150,45 @@ async fn becomes(host: &Host, wanted: &[&Visitor]) {
     let mut guests = host.guests();
     let is_right = |guests: &Vec<Guest>| guests.iter().map(|guest| guest.device).eq(wanted.iter().copied());
     timeout(LIMIT, guests.wait_for(is_right)).await.unwrap().unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sound_comes_only_when_both_want_it() {
+    let (own, other) = tokio::join!(Computer::new(), Computer::new());
+    let (ruling, rules) = tokio::sync::watch::channel(Rules::default());
+    let host = Host::start(own.network.clone(), Arc::new(Pretend::default()), rules);
+    host.expect(other.visitor.clone());
+    let mut watching = other.visit(&own);
+    watching.sees("first").await;
+    let (heard, mut sound) = unbounded_channel();
+    let listen = |heard: &tokio::sync::mpsc::UnboundedSender<Vec<u8>>| -> Option<Ears> {
+        let heard = heard.clone();
+        Some(Box::new(move |packet: &[u8]| drop(heard.send(packet.to_vec()))))
+    };
+    watching.visit.listen(listen(&heard));
+    let first = timeout(LIMIT, sound.recv()).await.unwrap().unwrap();
+    assert_eq!(first, b"music");
+    // The owner no longer shares it.
+    let silent = Rules {
+        shares_sound: false,
+        ..Rules::default()
+    };
+    ruling.send_replace(silent);
+    let quiet = async { while timeout(Duration::from_millis(400), sound.recv()).await.is_ok() {} };
+    timeout(LIMIT, quiet).await.expect("it went on");
+    ruling.send_replace(Rules::default());
+    timeout(LIMIT, sound.recv()).await.unwrap().unwrap();
+    // The viewer doesn't want it any more. The picture goes on.
+    watching.visit.listen(None);
+    let quiet = async {
+        while timeout(Duration::from_millis(400), sound.recv())
+            .await
+            .is_ok_and(|heard| heard.is_some())
+        {}
+    };
+    timeout(LIMIT, quiet).await.expect("it went on");
+    watching.visit.choose("second".to_owned());
+    watching.sees("second").await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

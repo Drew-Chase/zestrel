@@ -15,8 +15,10 @@ zestrel_client = { path = "crates/client" }
 zestrel_hosting = { path = "crates/hosting" }
 zestrel_media = { path = "crates/media" }
 zestrel_net = { path = "crates/net" }
+zestrel_pipewire = { path = "crates/pipewire" }
 zestrel_protocol = { path = "crates/protocol" }
 zestrel_session = { path = "crates/session" }
+zestrel_sound = { path = "crates/sound" }
 zestrel_system = { path = "crates/system" }
 zestrel_update = { path = "crates/update" }
 

@@ -17,11 +17,13 @@ use zestrel_media::placed;
 use zestrel_net::{Cursor, Input, MouseButton as Button, Screen as Monitor};
 use zestrel_protocol::Control;
 use zestrel_session::{Ended, Event, Visit, keys};
+use zestrel_sound::Volume;
 
 use self::info::{History, Sizes};
 use crate::controls::{heading, lead, main_button, small_button};
 use crate::modes;
 use crate::online::Line;
+use crate::settings::Settings;
 use crate::shell::Shell;
 use crate::shortcuts::{self, Shortcut};
 use crate::video::{self, Screen};
@@ -37,6 +39,14 @@ const LINES_PER_STEP: f32 = 3.;
 const PIXELS_PER_STEP: f32 = 60.;
 /// In the units of a wheel.
 const STEP: f32 = 120.;
+/// What the bar shows instead of its other buttons.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Choice {
+    Mode,
+    Sound,
+}
+
+const LOUDER: u8 = 10;
 /// How often the numbers are looked at.
 const TICK: Duration = Duration::from_millis(500);
 const INFO_GAP: Pixels = px(12.);
@@ -87,7 +97,13 @@ pub struct SessionWindow {
     allowed: Control,
     /// What nobody over there uses right now.
     left_over: Control,
-    is_choosing_mode: bool,
+    /// The other computer sends its sound.
+    offers_sound: bool,
+    /// In percent.
+    loudness: u8,
+    is_muted: bool,
+    volume: Volume,
+    open: Option<Choice>,
     shows_info: bool,
     history: History,
     shortcuts: UnboundedSender<Shortcut>,
@@ -114,7 +130,7 @@ impl Shell {
         let Some(online) = self.online() else { return };
         let line = online.line.clone();
         let is_system_frame = self.settings.system_window_frame;
-        let (mode, shows_info) = (self.settings.mode(device), self.settings.shows_info);
+        let settings = self.settings.clone();
         let shell = cx.weak_entity();
         let options = WindowOptions {
             // People also watch a computer while they work on this one.
@@ -122,10 +138,7 @@ impl Shell {
             ..window_options(&name, START_SIZE, MIN_SIZE, is_system_frame, cx)
         };
         let opening = gpui_kit::open_window(options, cx, move |window, cx| {
-            cx.new(|cx| {
-                let choices = (mode, shows_info, is_system_frame);
-                SessionWindow::new(shell, device, name.into(), line, choices, window, cx)
-            })
+            cx.new(|cx| SessionWindow::new(shell, device, name.into(), line, &settings, window, cx))
         });
         cx.spawn(async move |this, cx| match opening.await {
             Ok((window, _)) => {
@@ -164,10 +177,12 @@ impl SessionWindow {
         device: Uuid,
         name: SharedString,
         line: Line,
-        (mode, shows_info, has_system_frame): (Control, bool, bool),
+        settings: &Settings,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let (mode, shows_info, loudness) = (settings.mode(device), settings.shows_info, settings.volume.min(100));
+        let (is_muted, has_system_frame) = (settings.is_muted, settings.system_window_frame);
         let screen = Screen::new(window);
         let mut pictures = screen.pictures();
         let _pictures = cx.spawn_in(window, async move |this, cx| {
@@ -252,7 +267,11 @@ impl SessionWindow {
             mode,
             allowed: Control::ALL,
             left_over: Control::ALL,
-            is_choosing_mode: false,
+            offers_sound: false,
+            loudness,
+            is_muted,
+            volume: Volume::new(f32::from(loudness) / 100.),
+            open: None,
             shows_info,
             history: History::default(),
             shortcuts,
@@ -276,6 +295,7 @@ impl SessionWindow {
         self.state = State::Connecting;
         self.is_keyboard_here = false;
         (self.is_locked_there, self.lock_choice, self.takes_distances) = (false, None, false);
+        self.offers_sound = false;
         (self.allowed, self.left_over) = (Control::ALL, Control::ALL);
         self.history = History::default();
         let (line, device) = (self.line.clone(), self.device);
@@ -325,8 +345,11 @@ impl SessionWindow {
             Event::Cursor(cursor) if !self.has_lock() => self.cursor = pointer(cursor).unwrap_or(self.cursor),
             Event::Cursor(_) => {}
             Event::TakesAttention => self.takes_attention = true,
-            Event::Offers { relative_mouse, .. } => {
+            Event::Offers { relative_mouse, sound } => {
                 self.takes_distances = relative_mouse;
+                // Macs can't play it yet.
+                self.offers_sound = sound && cfg!(not(target_os = "macos"));
+                self.listen();
                 self.follow_focus(window);
             }
             Event::Lock(is_locked) => {
@@ -423,7 +446,7 @@ impl SessionWindow {
     }
 
     fn use_only(&mut self, mode: Control, window: &mut Window, cx: &mut Context<Self>) {
-        (self.mode, self.is_choosing_mode) = (mode, false);
+        (self.mode, self.open) = (mode, None);
         if let Some(visit) = &self.visit {
             visit.use_only(mode);
         }
@@ -434,7 +457,7 @@ impl SessionWindow {
         cx.notify();
     }
 
-    fn remember(&self, cx: &mut Context<Self>, change: impl FnOnce(&mut crate::settings::Settings)) {
+    fn remember(&self, cx: &mut Context<Self>, change: impl FnOnce(&mut Settings)) {
         let saved = self.shell.update(cx, |shell, cx| {
             change(&mut shell.settings);
             shell.save_settings(cx);
@@ -675,10 +698,10 @@ impl SessionWindow {
                 .flex_none()
                 .text_size(px(12.))
                 .text_color(theme::haze())
-                .child(format!("{} ms{way}", info.round_trip.as_millis()))
+                .child(format!("{}{way}", info::short(info::milliseconds(info))))
         });
         // The choices need the room of everything else.
-        let is_live = self.is_live() && !self.is_choosing_mode;
+        let is_live = self.is_live() && self.open.is_none();
         let name = div()
             .pl(px(18.))
             .min_w_0()
@@ -713,6 +736,7 @@ impl SessionWindow {
             .gap(px(6.))
             .px(px(10.))
             .children(self.modes(cx))
+            .children(self.sound(cx))
             .children(monitors)
             .when(is_live && self.takes_attention, |controls| {
                 controls.child(
@@ -784,16 +808,100 @@ impl SessionWindow {
         })
     }
 
+    /// Asks for sound, or for silence.
+    fn listen(&self) {
+        let Some(visit) = self.visit.as_ref().filter(|_| self.offers_sound) else {
+            return;
+        };
+        let player = (!self.is_muted).then(|| zestrel_sound::Player::new(self.volume.clone()));
+        let player = player
+            .transpose()
+            .inspect_err(|error| tracing::warn!("no sound can be played: {error:#}"));
+        let ears = player
+            .ok()
+            .flatten()
+            .map(|mut player| -> zestrel_session::Ears { Box::new(move |packet: &[u8]| player.hear(packet)) });
+        visit.listen(ears);
+    }
+
+    /// Whoever turns it up wants to hear it, too.
+    fn set_volume(&mut self, loudness: u8, is_muted: bool, cx: &mut Context<Self>) {
+        self.loudness = loudness.min(100);
+        self.volume.set(f32::from(self.loudness) / 100.);
+        if std::mem::replace(&mut self.is_muted, is_muted) != is_muted {
+            self.listen();
+        }
+        let loudness = self.loudness;
+        self.remember(cx, move |settings| {
+            (settings.volume, settings.is_muted) = (loudness, is_muted)
+        });
+        cx.notify();
+    }
+
+    fn sound(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let is_hidden = self.open.is_some_and(|open| open != Choice::Sound);
+        if !self.is_live() || is_hidden || !self.offers_sound {
+            return Vec::new();
+        }
+        let (loudness, is_muted) = (self.loudness, self.is_muted);
+        if self.open.is_none() {
+            let label = match is_muted {
+                true => "Muted".to_owned(),
+                false => format!("Sound {loudness} %"),
+            };
+            let button = modes::opener("sound", label, false)
+                .px(px(10.))
+                .py(px(2.))
+                .text_size(px(12.))
+                .line_height(px(16.))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.open = Some(Choice::Sound);
+                    cx.notify();
+                }))
+                .test_support();
+            return vec![button.into_any_element()];
+        }
+        let set = |id: &'static str, text: &'static str, label: &'static str, loudness: u8, is_muted: bool| {
+            bar_button(id, text)
+                .aria_label(label)
+                .on_click(cx.listener(move |this, _, _, cx| this.set_volume(loudness, is_muted, cx)))
+        };
+        let mute = match is_muted {
+            true => set("mute", "Muted", "Turn the sound on", loudness, false).bg(theme::sunrise()),
+            false => set("mute", "Mute", "Mute", loudness, true),
+        };
+        let quieter = set("quieter", "−", "Quieter", loudness.saturating_sub(LOUDER), false);
+        let louder = set("louder", "+", "Louder", loudness.saturating_add(LOUDER), false);
+        let shown = div()
+            .w(px(42.))
+            .text_center()
+            .text_size(px(12.))
+            .child(format!("{loudness} %"));
+        let done = bar_button("sound done", "Done").on_click(cx.listener(|this, _, window, cx| {
+            this.open = None;
+            this.focus.focus(window, cx);
+            cx.notify();
+        }));
+        vec![
+            mute.test_support().into_any_element(),
+            quieter.test_support().into_any_element(),
+            shown.into_any_element(),
+            louder.test_support().into_any_element(),
+            done.test_support().into_any_element(),
+        ]
+    }
+
     /// What to use of the other computer: one button, or all choices once it was clicked.
     fn modes(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        if !self.is_live() || self.allowed == Control::NOTHING {
+        let is_hidden = self.open.is_some_and(|open| open != Choice::Mode);
+        if !self.is_live() || is_hidden || self.allowed == Control::NOTHING {
             return Vec::new();
         }
         let this = cx.weak_entity();
         let choose = move |mode, window: &mut Window, cx: &mut App| {
             this.update(cx, |this, cx| this.use_only(mode, window, cx)).ok();
         };
-        match self.is_choosing_mode {
+        match self.open.is_some() {
             true => modes::choices("there", self.uses(), self.allowed, choose)
                 .map(IntoElement::into_any_element)
                 .collect(),
@@ -804,7 +912,7 @@ impl SessionWindow {
                     .text_size(px(12.))
                     .line_height(px(16.))
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.is_choosing_mode = true;
+                        this.open = Some(Choice::Mode);
                         cx.notify();
                     }))
                     .test_support()
@@ -867,7 +975,7 @@ impl SessionWindow {
                 this.follow_focus(window);
                 cx.notify();
             }
-            if std::mem::take(&mut this.is_choosing_mode) {
+            if this.open.take().is_some() {
                 cx.notify();
             }
             // The app doesn't always hear when shift or control is let go, for example while another window is active.

@@ -10,6 +10,7 @@ use zestrel_media::{Capture, Changes, Display, Encoder, Gpu, Image, VideoFormat,
 use zestrel_net::{Cursor, FrameHeader, Input, Numbers, Screen, ToViewer, link, send_frame, waiting};
 use zestrel_protocol::Control;
 
+use crate::Ears;
 use crate::held::Held;
 use crate::host::{Desk, Stage, Wish};
 
@@ -159,6 +160,14 @@ impl Desk for ThisComputer {
 
     fn last_used(&self) -> Option<Instant> {
         self.hands.last_used()
+    }
+
+    fn has_sound(&self) -> bool {
+        zestrel_sound::CAN_RECORD
+    }
+
+    fn listen(&self, send: Ears) -> Result<Box<dyn Send>> {
+        Ok(Box::new(zestrel_sound::Recorder::start(send)?))
     }
 
     fn takes_relative_mouse(&self) -> bool {

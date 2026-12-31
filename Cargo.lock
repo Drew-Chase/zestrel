@@ -7103,6 +7103,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 
 [[package]]
+name = "opus"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "33718946cc77d4032911d4efe03a66dbcbfbd2bb16c3da06aaeadcc637c32216"
+dependencies = [
+ "opusic-sys",
+]
+
+[[package]]
+name = "opusic-sys"
+version = "0.7.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7c7b752cb64088a92cecccb3de3a6f23db8c237faa3ed2191f3ba4479af91532"
+dependencies = [
+ "cmake",
+ "pkg-config",
+]
+
+[[package]]
 name = "ordered-float"
 version = "5.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -12605,6 +12624,7 @@ dependencies = [
  "zestrel_net",
  "zestrel_protocol",
  "zestrel_session",
+ "zestrel_sound",
  "zestrel_system",
  "zestrel_update",
 ]
@@ -12703,6 +12723,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "zestrel_pipewire"
+version = "0.2.0-beta.4"
+dependencies = [
+ "anyhow",
+ "libloading",
+ "tracing",
+]
+
+[[package]]
 name = "zestrel_protocol"
 version = "0.2.0-beta.4"
 dependencies = [
@@ -12794,6 +12823,19 @@ dependencies = [
  "zestrel_media",
  "zestrel_net",
  "zestrel_protocol",
+ "zestrel_sound",
+]
+
+[[package]]
+name = "zestrel_sound"
+version = "0.2.0-beta.4"
+dependencies = [
+ "anyhow",
+ "opus",
+ "tracing",
+ "windows 0.62.2",
+ "zestrel_brand",
+ "zestrel_pipewire",
 ]
 
 [[package]]

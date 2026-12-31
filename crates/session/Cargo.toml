@@ -16,6 +16,7 @@ uuid.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 zestrel_media.workspace = true
+zestrel_sound.workspace = true
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
@@ -28,6 +29,7 @@ windows = { version = "0.62", features = [
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zestrel_media.workspace = true
+zestrel_sound.workspace = true
 wayland-client = "0.31"
 wayland-protocols-misc = { version = "0.3", features = ["client"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }

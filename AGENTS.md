@@ -29,6 +29,8 @@ an account and introduces them to each other. See [README.md](README.md).
 | `zestrel_session` | `crates/session` | A session from both sides: `Host` and `Visit` | Everywhere, hosting on Windows and Linux |
 | `zestrel_protocol` | `crates/protocol` | Messages shared by the API and the apps | Everywhere |
 | `zestrel_brand` | `crates/brand` | Product name and app ID | Everywhere |
+| `zestrel_sound` | `crates/sound` | Captures, packs and plays sound | Windows, Linux |
+| `zestrel_pipewire` | `crates/pipewire` | A small binding of PipeWire, opened at run time | Linux |
 | `zestrel_system` | `crates/system` | What the app, the service and the system host agree on | Windows |
 | `zestrel_update` | `crates/update` | Finds, checks and installs new versions | Windows, Linux |
 | `packager` | `tools/packager` | Builds the installers and signs releases | Windows, Linux |
@@ -70,6 +72,10 @@ Key facts:
   default `Rules`.
 - **Mouse in games:** `Input::MoveBy` carries distances. Windows hosts notice a hidden pointer and send `Lock`. Linux can't
   tell, so there the visitor locks by hand. `apps/desktop/src/pointer` holds the visitor's pointer.
+- **Sound:** Opus in blocks of 10 ms, as datagrams that begin with `0xFFFFFFFF` (`crates/net/src/sound.rs`), only sent once
+  a visitor asked. Each packet repeats the block before. `crates/sound/src/buffer.rs` decides how much waits. Problems with
+  sound must never end a session. PipeWire is opened at run time, because its crates need newer headers than Ubuntu 22.04
+  has, where releases are built.
 - **Installing and updating:** see [docs/releasing.md](docs/releasing.md). `Installation::detect` in `crates/update` tells
   how a copy was installed. Everything rests on the signature over `SHA256SUMS.txt`: `crates/update/key.pub` is in every
   program, the private key is a GitHub secret. File names carry the version, so never change how they are built: older

@@ -20,7 +20,7 @@ pub use computer::INJECTED;
 pub use computer::ThisComputer;
 pub use gate::Rules;
 pub use guests::Guest;
-pub use host::{Desk, Host, Stage, Wish};
+pub use host::{Desk, Ears, Host, Stage, Wish};
 #[cfg(windows)]
 pub use raw_mouse::{Motion, RawMouse};
 pub use viewer::{Ended, Event, Hands, Info, Show, Visit};

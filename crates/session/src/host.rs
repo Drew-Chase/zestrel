@@ -13,7 +13,7 @@ use tokio::time::timeout;
 use uuid::Uuid;
 use zestrel_net::{
     Connection, Incoming, Input, Network, Numbers, RecvStream, SendStream, ToHost, ToViewer, close, read_message,
-    write_message,
+    send_sound, write_message,
 };
 use zestrel_protocol::{Control, Visitor};
 
@@ -34,6 +34,10 @@ const MOST_WISHES: usize = 64;
 const LOOK_EVERY: Duration = Duration::from_millis(100);
 /// Viewers ask twice a second. More often is nonsense.
 const PONG_PAUSE: Duration = Duration::from_millis(100);
+const SOUND_PAUSE: Duration = Duration::from_secs(5);
+
+/// Gets every packet with sound.
+pub type Ears = Box<dyn FnMut(&[u8]) + Send>;
 
 /// The screen and the input of a computer.
 pub trait Desk: Send + Sync + 'static {
@@ -55,6 +59,16 @@ pub trait Desk: Send + Sync + 'static {
     /// When somebody last moved the mouse of this computer itself.
     fn last_used(&self) -> Option<Instant> {
         None
+    }
+
+    /// Whether [`Desk::listen`] works.
+    fn has_sound(&self) -> bool {
+        false
+    }
+
+    /// Passes on packets with the sound of this computer, until the result is dropped.
+    fn listen(&self, _: Ears) -> Result<Box<dyn Send>> {
+        anyhow::bail!("this computer has no sound")
     }
 
     /// Whether [`Input::MoveBy`] works.
@@ -283,8 +297,9 @@ async fn run(desk: Arc<dyn Desk>, gate: Gate, limit: Limit, connection: &Connect
     let numbers = Arc::<Mutex<Numbers>>::default();
     let _ = messages.send(ToViewer::Offers {
         relative_mouse: desk.takes_relative_mouse(),
-        sound: false,
+        sound: desk.has_sound(),
     });
+    let wants_sound = watch::Sender::new(false);
     let answers = messages.clone();
     let stage = Stage {
         connection: connection.clone(),
@@ -324,9 +339,10 @@ async fn run(desk: Arc<dyn Desk>, gate: Gate, limit: Limit, connection: &Connect
     // A session is over as soon as one of these is.
     let result = tokio::select! {
         result = send(sender, to_send) => result,
-        result = read_wishes(receiver, wishing, &gate, (&answers, &numbers)) => result,
+        result = read_wishes(receiver, wishing, &gate, (&answers, &numbers), &wants_sound) => result,
         result = read_input(input, acting.clone()) => result,
         result = keep_looking(&*watched, &gate, limit, &answers, acting) => result,
+        () = share_sound(&*watched, &gate, wants_sound.subscribe(), connection) => Ok(()),
         reason = connection.closed() => Err(reason.into()),
     };
     connection.close(close::DONE.into(), b"");
@@ -379,11 +395,45 @@ async fn keep_looking(
     }
 }
 
+/// Sends sound while the viewer wants it and the owner allows it. Problems with it never end a session.
+async fn share_sound(desk: &dyn Desk, gate: &Mutex<Gate>, mut wanted: watch::Receiver<bool>, connection: &Connection) {
+    let mut ears: Option<Box<dyn Send>> = None;
+    loop {
+        let is_shared = *wanted.borrow_and_update() && lock(gate).shares_sound() && desk.has_sound();
+        if !is_shared {
+            ears = None;
+        } else if ears.is_none() {
+            let connection = connection.clone();
+            let send = move |packet: &[u8]| {
+                // Fails between two networks, and nobody misses a moment of sound then.
+                let _ = send_sound(&connection, packet);
+            };
+            ears = desk
+                .listen(Box::new(send))
+                .inspect_err(|error| tracing::warn!("the sound can't be shared: {error:#}"))
+                .ok();
+        }
+        // Waits longer after a problem, because it probably comes again.
+        let pause = if is_shared && ears.is_none() {
+            SOUND_PAUSE
+        } else {
+            LOOK_EVERY
+        };
+        tokio::select! {
+            changed = wanted.changed() => if changed.is_err() {
+                std::future::pending().await
+            },
+            () = tokio::time::sleep(pause) => {}
+        }
+    }
+}
+
 async fn read_wishes(
     mut stream: RecvStream,
     wishes: mpsc::SyncSender<Wish>,
     gate: &Mutex<Gate>,
     (answers, numbers): (&queue::UnboundedSender<ToViewer>, &Mutex<Numbers>),
+    wants_sound: &watch::Sender<bool>,
 ) -> Result<()> {
     let mut last_pong: Option<Instant> = None;
     loop {
@@ -404,7 +454,11 @@ async fn read_wishes(
                 lock(gate).set_mode(control);
                 continue;
             }
-            ToHost::Attention | ToHost::Sound { .. } | ToHost::Unknown => continue,
+            ToHost::Sound { is_wanted } => {
+                wants_sound.send_replace(is_wanted);
+                continue;
+            }
+            ToHost::Attention | ToHost::Unknown => continue,
         };
         // More than that at once is nonsense.
         let _ = wishes.try_send(wish);

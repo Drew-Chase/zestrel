@@ -11,10 +11,12 @@ use tokio::sync::mpsc as queue;
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 use zestrel_net::{
-    Assembler, Connection, Cursor, Frame, Input, Network, Numbers as HostNumbers, RecvStream, Screen, SendStream,
-    ToHost, ToViewer, close, link, read_message, write_message,
+    Assembler, Connection, Cursor, Frame, Input, Network, Numbers as HostNumbers, Packet, RecvStream, Screen,
+    SendStream, ToHost, ToViewer, close, link, read_message, sort, write_message,
 };
 use zestrel_protocol::{Control, Route};
+
+use crate::Ears;
 
 /// Pictures that wait for the decoder. With more it's too slow, and starting over helps.
 const MOST_WAITING: usize = 8;
@@ -125,12 +127,15 @@ pub struct Visit {
     connection: Arc<OnceLock<Connection>>,
     work: mpsc::SyncSender<Work>,
     info: Shared,
+    ears: SharedEars,
 }
+
+type SharedEars = Arc<Mutex<Option<Ears>>>;
 
 type Shared = Arc<Mutex<Info>>;
 
-fn lock(info: &Shared) -> MutexGuard<'_, Info> {
-    info.lock().unwrap_or_else(PoisonError::into_inner)
+fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Visit {
@@ -149,6 +154,8 @@ impl Visit {
         let (asking, known) = (wishes.clone(), connection.clone());
         let info = Shared::default();
         let info_for_visit = info.clone();
+        let ears = SharedEars::default();
+        let ears_for_visit = ears.clone();
         let task = tokio::spawn(async move {
             let ended = match network.connect(&route).await {
                 Ok(connection) => {
@@ -158,6 +165,7 @@ impl Visit {
                         events: events.clone(),
                         asking,
                         info,
+                        ears,
                     };
                     watch.run(open, (work, waiting), to_ask, to_do).await
                 }
@@ -175,6 +183,7 @@ impl Visit {
             connection,
             work: work_for_visit,
             info: info_for_visit,
+            ears: ears_for_visit,
         }
     }
 
@@ -190,6 +199,13 @@ impl Visit {
     /// Asks to use no more than this.
     pub fn use_only(&self, control: Control) {
         let _ = self.wishes.send(ToHost::Mode { control });
+    }
+
+    /// Asks for the sound of the other computer, or no longer wants it. Only for hosts that offer it.
+    pub fn listen(&self, ears: Option<Ears>) {
+        let is_wanted = ears.is_some();
+        *lock(&self.ears) = ears;
+        let _ = self.wishes.send(ToHost::Sound { is_wanted });
     }
 
     pub fn act(&self, input: Input) {
@@ -246,6 +262,7 @@ struct Watch {
     events: queue::UnboundedSender<Event>,
     asking: queue::UnboundedSender<ToHost>,
     info: Shared,
+    ears: SharedEars,
 }
 
 impl Watch {
@@ -288,7 +305,7 @@ impl Watch {
                 result = ask(control, to_ask) => result,
                 result = act(input, to_do) => result,
                 result = self.listen(listening, &last_good) => result,
-                result = watch(connection, frames, &self.info) => result,
+                result = watch(connection, frames, &self.info, &self.ears) => result,
                 result = ping(&self.asking) => result,
                 reason = connection.closed() => Err(reason.into()),
             }
@@ -396,10 +413,23 @@ fn newest(waiting: &[Input]) -> Vec<Input> {
     result
 }
 
-async fn watch(connection: &Connection, frames: mpsc::SyncSender<Work>, info: &Shared) -> Result<()> {
+async fn watch(
+    connection: &Connection,
+    frames: mpsc::SyncSender<Work>,
+    info: &Mutex<Info>,
+    ears: &Mutex<Option<Ears>>,
+) -> Result<()> {
     let mut assembler = Assembler::default();
     loop {
-        let packet = connection.read_datagram().await?;
+        let packet = match sort(connection.read_datagram().await?) {
+            Packet::Video(packet) => packet,
+            Packet::Sound(packet) => {
+                if let Some(ears) = &mut *lock(ears) {
+                    ears(&packet);
+                }
+                continue;
+            }
+        };
         if let Some(frame) = assembler.add(packet) {
             lock(info).repaired = assembler.repaired();
             // A missing one is noticed by the decoder, which then asks for a keyframe.
