@@ -53,7 +53,12 @@ impl Held {
         if !self.is_told {
             return Vec::new();
         }
-        let repeating: Vec<_> = self.keys.iter().copied().filter(|key| keys::repeats(*key)).collect();
+        let repeating: Vec<_> = self
+            .keys
+            .iter()
+            .copied()
+            .filter(|key| keys::repeats(*key) && !is_function_key(*key))
+            .collect();
         for key in &repeating {
             self.keys.remove(key);
             self.paused.insert(*key);
@@ -87,6 +92,11 @@ impl Held {
     pub fn forget_viewer(&mut self) {
         self.is_told = false;
     }
+}
+
+/// F1 to F24 type nothing, and programs use them together with other keys.
+fn is_function_key(key: u16) -> bool {
+    matches!(key, 0x3A..=0x45 | 0x68..=0x73)
 }
 
 #[cfg(test)]
@@ -132,6 +142,19 @@ mod tests {
         held.hear(at(start, 1100));
         assert_eq!(held.still(at(start, 1100)), [EQUALS]);
         assert_eq!(held.release_keys(), BTreeSet::from([EQUALS]));
+    }
+
+    /// F3+F4 in Minecraft, with a pause of the network in between.
+    #[test]
+    fn keys_stay_together_during_a_pause() {
+        let (f3, f4) = (0x3C, 0x3D);
+        let (mut held, start) = (Held::default(), Instant::now());
+        held.still(start);
+        assert_eq!(held.key(f3, true), Some(false));
+        assert!(held.miss_viewer().is_empty());
+        held.hear(at(start, 300));
+        assert_eq!(held.key(f4, true), Some(false));
+        assert_eq!(held.release_keys(), BTreeSet::from([f3, f4]));
     }
 
     #[test]

@@ -196,8 +196,8 @@ impl Desk for ThisComputer {
     }
 
     fn miss_viewer(&self) {
-        // On Windows only the viewer repeats keys.
-        if system::REPEATS_KEYS {
+        // On Windows only the viewer repeats keys. Games don't type, and there keys are held on purpose.
+        if system::REPEATS_KEYS && !self.hands.is_pointer_held() {
             let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
             for key in held.miss_viewer() {
                 self.hands.press_key(key, false, false);

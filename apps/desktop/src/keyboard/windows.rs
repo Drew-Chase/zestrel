@@ -29,6 +29,10 @@ pub struct Grab {
 impl Grab {
     /// `None` when Windows doesn't allow it.
     pub fn new(_: &Window, takes_all: bool, listener: impl Fn(u16, bool) -> bool + Send + 'static) -> Option<Self> {
+        Self::start(takes_all, listener)
+    }
+
+    fn start(takes_all: bool, listener: impl Fn(u16, bool) -> bool + Send + 'static) -> Option<Self> {
         let (started, has_started) = mpsc::channel();
         // Windows waits for this thread with every key, so it does nothing else.
         let handle = thread::Builder::new().name("keyboard".to_owned()).spawn(move || {
@@ -104,4 +108,53 @@ pub fn letter(key: u16) -> Option<char> {
         MapVirtualKeyW(code, MAPVK_VK_TO_CHAR) & 0x7FFF_FFFF
     };
     char::from_u32(letter).filter(|letter| !letter.is_control() && !letter.is_whitespace())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, SendInput,
+    };
+
+    use super::*;
+
+    /// Keys that hardly any program uses, and only those are taken.
+    #[test]
+    #[ignore = "presses keys"]
+    fn keys_can_be_held_together() {
+        let keys = [0x68_u16, 0x69, 0x6A];
+        let (heard, hears) = mpsc::channel();
+        let grab = Grab::start(false, move |key, is_down| {
+            let is_ours = keys.contains(&key);
+            if is_ours {
+                heard.send((key, is_down)).unwrap();
+            }
+            is_ours
+        });
+        let press = |key: u16, is_down: bool| {
+            let input = KEYBDINPUT {
+                wScan: keys::to_windows(key).unwrap().0,
+                dwFlags: KEYEVENTF_SCANCODE
+                    | match is_down {
+                        true => KEYBD_EVENT_FLAGS(0),
+                        false => KEYEVENTF_KEYUP,
+                    },
+                ..Default::default()
+            };
+            let input = INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 { ki: input },
+            };
+            assert_eq!(unsafe { SendInput(&[input], size_of::<INPUT>() as i32) }, 1);
+            thread::sleep(Duration::from_millis(30));
+        };
+        let expected = [true, false].map(|is_down| keys.map(|key| (key, is_down)));
+        for (key, is_down) in expected.concat() {
+            press(key, is_down);
+        }
+        drop(grab);
+        assert_eq!(hears.iter().collect::<Vec<_>>(), expected.concat());
+    }
 }
