@@ -128,6 +128,8 @@ functions! {
     pw_thread_loop_destroy(Opaque);
     pw_thread_loop_start(Opaque) -> c_int;
     pw_thread_loop_stop(Opaque);
+    pw_thread_loop_lock(Opaque);
+    pw_thread_loop_unlock(Opaque);
     pw_thread_loop_get_loop(Opaque) -> Opaque;
     pw_context_new(Opaque, Opaque, usize) -> Opaque;
     pw_context_destroy(Opaque);

@@ -35,7 +35,7 @@ pub fn record(is_over: &AtomicBool, take: &Take) -> Result<()> {
     let stream = Stream::open(
         options,
         |_, _, _| {},
-        move |buffer| {
+        move |mut buffer| {
             if let Some(data) = buffer.data().next() {
                 let samples: Vec<Sample> = data.read().as_chunks::<STRIDE>().0.iter().map(read).collect();
                 lock(&take)(&samples);
@@ -65,7 +65,7 @@ pub fn play(is_over: &AtomicBool, fill: &Fill) -> Result<()> {
     let stream = Stream::open(
         options,
         |_, _, _| {},
-        move |buffer| {
+        move |mut buffer| {
             // More than wanted would only wait there.
             let wanted = buffer.wanted(RATE).unwrap_or(BLOCK);
             let Some(mut data) = buffer.data().next() else { return };

@@ -1,6 +1,6 @@
 //! Pictures that another program may draw into, such as the one that puts the windows on the screen.
 
-use std::os::fd::{FromRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
 
 use anyhow::{Context, Result, ensure};
 use ash::{ext, khr, vk};
@@ -33,7 +33,8 @@ pub(crate) fn format_of(letters: u32) -> Option<vk::Format> {
 impl SharedImage {
     /// `modifiers` are the ways to arrange pixels that the other program understands.
     pub fn new(gpu: &Gpu, format: vk::Format, (width, height): (u32, u32), modifiers: &[u64]) -> Result<Self> {
-        let modifiers: Vec<_> = usable(gpu, format, (width, height))
+        let ours = vk::ExternalMemoryFeatureFlags::EXPORTABLE;
+        let modifiers: Vec<_> = usable(gpu, format, (width, height), ours)
             .into_iter()
             .filter(|modifier| modifiers.contains(modifier))
             .collect();
@@ -85,8 +86,74 @@ impl SharedImage {
     }
 }
 
-/// The arrangements that shaders can read from, and other programs can be given.
-fn usable(gpu: &Gpu, format: vk::Format, (width, height): (u32, u32)) -> Vec<u64> {
+/// A picture that another program made, and how it lies in memory.
+pub(crate) struct Outside {
+    pub file: OwnedFd,
+    pub format: vk::Format,
+    pub size: (u32, u32),
+    pub modifier: u64,
+    pub offset: u32,
+    pub stride: u32,
+}
+
+impl Outside {
+    /// Uses it without copying it. Shows whatever the other program last drew there.
+    pub fn open(self, gpu: &Gpu) -> Result<Image> {
+        let layout = [vk::SubresourceLayout::default()
+            .offset(self.offset.into())
+            .row_pitch(self.stride.into())];
+        let mut arrangement = vk::ImageDrmFormatModifierExplicitCreateInfoEXT::default()
+            .drm_format_modifier(self.modifier)
+            .plane_layouts(&layout);
+        let mut shared = vk::ExternalMemoryImageCreateInfo::default().handle_types(KIND);
+        let settings = vk::ImageCreateInfo::default()
+            .format(self.format)
+            .extent(vk::Extent3D {
+                width: self.size.0,
+                height: self.size.1,
+                depth: 1,
+            })
+            .array_layers(1)
+            .usage(vk::ImageUsageFlags::SAMPLED)
+            .tiling(vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT)
+            .push_next(&mut arrangement)
+            .push_next(&mut shared);
+        let file = self.file;
+        let mut image = Image::with_memory(gpu, settings, |mut needs, image| unsafe {
+            let files = khr::external_memory_fd::Device::new(&gpu.instance, &gpu.device);
+            let mut about = vk::MemoryFdPropertiesKHR::default();
+            files.get_memory_fd_properties(KIND, file.as_raw_fd(), &mut about)?;
+            needs.memory_type_bits &= about.memory_type_bits;
+            let mut import = vk::ImportMemoryFdInfoKHR::default()
+                .handle_type(KIND)
+                .fd(file.as_raw_fd());
+            let mut only = vk::MemoryDedicatedAllocateInfo::default().image(image);
+            let request = vk::MemoryAllocateInfo::default()
+                .push_next(&mut import)
+                .push_next(&mut only);
+            let memory = allocate_with(gpu, needs, vk::MemoryPropertyFlags::empty(), request)?;
+            // Now it belongs to Vulkan.
+            let _ = file.into_raw_fd();
+            Ok(memory)
+        })?;
+        // Its contents are there already, so nothing may prepare it.
+        image.owner = vk::QUEUE_FAMILY_FOREIGN_EXT;
+        Ok(image)
+    }
+}
+
+/// How other programs may arrange pictures for this card.
+pub(crate) fn readable(gpu: &Gpu, format: vk::Format, size: (u32, u32)) -> Vec<u64> {
+    usable(gpu, format, size, vk::ExternalMemoryFeatureFlags::IMPORTABLE)
+}
+
+/// The arrangements that shaders can read from, and other programs can share with us.
+fn usable(
+    gpu: &Gpu,
+    format: vk::Format,
+    (width, height): (u32, u32),
+    sharing: vk::ExternalMemoryFeatureFlags,
+) -> Vec<u64> {
     let (instance, physical) = (&gpu.instance, gpu.physical);
     let wanted = vk::FormatFeatureFlags::SAMPLED_IMAGE | vk::FormatFeatureFlags::SAMPLED_IMAGE_FILTER_LINEAR;
     let families = gpu.families();
@@ -125,11 +192,36 @@ fn usable(gpu: &Gpu, format: vk::Format, (width, height): (u32, u32)) -> Vec<u64
                 let result = instance.get_physical_device_image_format_properties2(physical, &question, &mut answer);
                 let largest = answer.image_format_properties.max_extent;
                 let features = can_share.external_memory_properties.external_memory_features;
-                result.is_ok()
-                    && largest.width >= width
-                    && largest.height >= height
-                    && features.contains(vk::ExternalMemoryFeatureFlags::EXPORTABLE)
+                result.is_ok() && largest.width >= width && largest.height >= height && features.contains(sharing)
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vulkan::Differences;
+
+    /// Needs a graphics card, so it's run by hand.
+    #[test]
+    #[ignore = "needs a graphics card"]
+    fn pictures_of_others_can_be_read() {
+        let gpu = Gpu::new().unwrap();
+        let (format, size) = (vk::Format::B8G8R8A8_UNORM, (640, 480));
+        let modifiers = readable(&gpu, format, size);
+        let shared = SharedImage::new(&gpu, format, size, &modifiers).unwrap();
+        let outside = Outside {
+            file: shared.file.try_clone().unwrap(),
+            format,
+            size,
+            modifier: shared.modifier,
+            offset: shared.offset,
+            stride: shared.stride,
+        };
+        let picture = outside.open(&gpu).unwrap();
+        let mut differences = Differences::new(&gpu, size).unwrap();
+        // Both are the same memory.
+        assert!(differences.between(&shared.image, &picture).unwrap().is_empty());
     }
 }

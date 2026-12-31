@@ -25,7 +25,7 @@ pub use gpu::Gpu;
 pub use memory::Image;
 pub use present::Presenter;
 #[cfg(target_os = "linux")]
-pub(crate) use share::{SharedImage, format_of};
+pub(crate) use share::{Outside, SharedImage, format_of, readable};
 pub use to_memory::ToMemory;
 
 use ash::vk;

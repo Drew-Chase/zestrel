@@ -25,6 +25,7 @@ use wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_buffer_params_v1
 use wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1;
 
 use super::outputs::{Display, NAMED};
+use super::{Change, card};
 use crate::Changes;
 use crate::vulkan::{Card, Differences, Gpu, Image, SharedImage, format_of};
 
@@ -34,18 +35,13 @@ pub const CAPTURE_PROTOCOL: &str = "ext_image_copy_capture_manager_v1";
 /// How long the desktop may take to say what it can do.
 const PATIENCE: Duration = Duration::from_secs(2);
 
-pub struct Change {
-    /// The areas that are new.
-    pub picture: Changes,
-}
-
 /// What the desktop said so far.
 #[derive(Default)]
 struct State {
     /// Each monitor's name, by its place in the list.
     names: Vec<(usize, String)>,
     size: (u32, u32),
-    card: Option<(i64, i64)>,
+    card: Option<Card>,
     formats: Vec<(u32, Vec<u64>)>,
     /// How often it finished describing the pictures it wants.
     descriptions: u32,
@@ -70,7 +66,7 @@ struct Buffer {
 }
 
 /// Watches one monitor. The pointer isn't in the pictures.
-pub struct Capture {
+pub struct Copy {
     connection: Connection,
     queue: EventQueue<State>,
     state: State,
@@ -84,7 +80,7 @@ pub struct Capture {
     has_picture: bool,
 }
 
-impl Capture {
+impl Copy {
     pub fn new(display: &Display) -> Result<Self> {
         let connection = Connection::connect_to_env().context("no Wayland desktop is running")?;
         let (globals, mut queue) = registry_queue_init::<State>(&connection)?;
@@ -118,9 +114,8 @@ impl Capture {
         }
         ensure!(!state.is_stopped, "the desktop doesn't let this monitor be seen");
 
-        let (major, minor) = state.card.context("the desktop doesn't use a graphics card")?;
-        let gpu = Gpu::find(Card::File(major, minor))
-            .context("the graphics card that draws the desktop can't be used for this")?;
+        let card = state.card.context("the desktop doesn't use a graphics card")?;
+        let gpu = Gpu::find(card).context("the graphics card that draws the desktop can't be used for this")?;
         let (letters, format, modifiers) = state
             .formats
             .iter()
@@ -219,7 +214,7 @@ impl Capture {
     }
 }
 
-impl Drop for Capture {
+impl Drop for Copy {
     fn drop(&mut self) {
         // The desktop may still draw into the pictures until it knows.
         if let Some(frame) = self.frame.take() {
@@ -314,10 +309,7 @@ impl Dispatch<ExtImageCopyCaptureSessionV1, ()> for State {
         match event {
             Event::BufferSize { width, height } => state.size = (width, height),
             Event::DmabufDevice { device } => {
-                state.card = device.try_into().ok().map(|number| {
-                    let number = u64::from_ne_bytes(number);
-                    (rustix::fs::major(number).into(), rustix::fs::minor(number).into())
-                });
+                state.card = card::from_bytes(device);
             }
             Event::DmabufFormat { format, modifiers } => {
                 let modifiers = modifiers

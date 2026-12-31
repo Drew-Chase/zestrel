@@ -6,4 +6,4 @@ pub mod pod;
 mod raw;
 mod stream;
 
-pub use stream::{Buffer, Data, DataKind, Direction, Options, State, Stream, Update};
+pub use stream::{Buffer, Data, DataKind, Direction, Kept, Options, State, Stream, Update};

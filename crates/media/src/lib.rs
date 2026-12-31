@@ -1,6 +1,6 @@
 //! Captures, encodes, decodes and shows the screen. Frames stay on the GPU all the way.
 //! Encoding, decoding and drawing go through Vulkan on Windows and Linux. Capturing works on Windows, and on
-//! Linux with Wayland desktops that offer `ext-image-copy-capture`, such as Hyprland.
+//! Linux with Wayland desktops that offer `ext-image-copy-capture`, such as Hyprland, or a stream of PipeWire.
 
 #[cfg(target_os = "macos")]
 mod apple;

@@ -44,7 +44,7 @@ pub struct Options<'a> {
 }
 
 type Changed = Box<dyn FnMut(u32, &[u8], &Update) + Send>;
-type Process = Box<dyn FnMut(&mut Buffer) + Send>;
+type Process = Box<dyn FnMut(Buffer) + Send>;
 
 /// What the callbacks need. The library calls them on two threads, but each of them always on the same one.
 struct Inside {
@@ -55,7 +55,18 @@ struct Inside {
     changed: Changed,
     process: Process,
     wanted: Wanted,
+    /// Where kept buffers go back to, as long as there is something.
+    home: Arc<Mutex<Option<Home>>>,
 }
+
+struct Home {
+    library: &'static Functions,
+    thread: Opaque,
+    stream: Opaque,
+}
+
+// Only used while PipeWire's own thread waits.
+unsafe impl Send for Home {}
 
 /// PipeWire writes into these how much it takes in each round.
 #[derive(Default)]
@@ -85,7 +96,7 @@ impl Stream {
     pub fn open(
         options: Options<'_>,
         changed: impl FnMut(u32, &[u8], &Update) + Send + 'static,
-        process: impl FnMut(&mut Buffer) + Send + 'static,
+        process: impl FnMut(Buffer) + Send + 'static,
     ) -> Result<Self> {
         let library = raw::library().context("there is no PipeWire")?;
         let state = Arc::new(Mutex::new(State::Working));
@@ -96,6 +107,7 @@ impl Stream {
             changed: Box::new(changed),
             process: Box::new(process),
             wanted: Wanted::default(),
+            home: Arc::default(),
         }));
         // From here on, dropping it cleans up whatever there is.
         let mut this = Self {
@@ -156,6 +168,11 @@ impl Stream {
                 "PipeWire gives no stream",
             )?;
             (*self.inside).stream.store(self.stream, Ordering::Relaxed);
+            *lock(&(*self.inside).home) = Some(Home {
+                library,
+                thread: self.thread,
+                stream: self.stream,
+            });
             let data = self.inside.cast();
             (library.pw_stream_add_listener)(self.stream, &mut *self._hook, &*self._events, data);
             let direction = match options.direction {
@@ -186,14 +203,16 @@ impl Stream {
     }
 }
 
-fn lock(state: &Mutex<State>) -> std::sync::MutexGuard<'_, State> {
-    state.lock().unwrap_or_else(PoisonError::into_inner)
+fn lock<T>(what: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    what.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Drop for Stream {
     fn drop(&mut self) {
         let library = self.library;
         unsafe {
+            // Buffers that somebody still has can't go back any more.
+            *lock(&(*self.inside).home) = None;
             if !self.thread.is_null() {
                 // Afterwards nothing is called any more.
                 (library.pw_thread_loop_stop)(self.thread);
@@ -298,6 +317,47 @@ impl Buffer<'_> {
                 return;
             }
             self.inside.queue(std::mem::replace(&mut self.raw, newer));
+        }
+    }
+}
+
+impl Buffer<'_> {
+    /// Keeps the picture as it is until the result is dropped. PipeWire only has a few of them.
+    pub fn keep(self) -> Kept {
+        let kept = Kept {
+            raw: self.raw,
+            home: self.inside.home.clone(),
+        };
+        std::mem::forget(self);
+        kept
+    }
+
+    /// Gives an older one back. Here, because dropping it would wait for the thread that this runs on.
+    pub fn give_back(&self, mut older: Kept) {
+        self.inside.queue(std::mem::replace(&mut older.raw, null_mut()));
+    }
+}
+
+/// A buffer that somebody still looks at.
+pub struct Kept {
+    raw: *mut raw::Buffer,
+    home: Arc<Mutex<Option<Home>>>,
+}
+
+// Only a pointer that goes back to PipeWire.
+unsafe impl Send for Kept {}
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        if self.raw.is_null() {
+            return;
+        }
+        if let Some(home) = &*lock(&self.home) {
+            unsafe {
+                (home.library.pw_thread_loop_lock)(home.thread);
+                (home.library.pw_stream_queue_buffer)(home.stream, self.raw);
+                (home.library.pw_thread_loop_unlock)(home.thread);
+            }
         }
     }
 }
@@ -417,6 +477,6 @@ unsafe extern "C" fn on_process(data: *mut c_void) {
     let inside = unsafe { &*inside };
     let raw = inside.dequeue();
     if !raw.is_null() {
-        process(&mut Buffer { inside, raw });
+        process(Buffer { inside, raw });
     }
 }

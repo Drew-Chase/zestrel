@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 anyhow = "1"
+tracing.workspace = true
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 ash = "0.38"
@@ -20,6 +21,7 @@ objc2-core-video = "0.3"
 objc2-video-toolbox = "0.3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+zestrel_pipewire.workspace = true
 rustix = { version = "1", features = ["event", "fs"] }
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
