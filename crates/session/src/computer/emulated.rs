@@ -39,7 +39,6 @@ pub struct Emulated {
     size: (u32, u32),
     /// In places of the picture.
     tracking: Tracking,
-    pointer: Option<Pointer>,
 }
 
 // The library only keeps functions that nobody gave it.
@@ -67,7 +66,6 @@ impl Emulated {
             monitor,
             size,
             tracking: Tracking::default(),
-            pointer: None,
         };
         loop {
             this.listen()?;
@@ -84,7 +82,7 @@ impl Emulated {
     /// From now on the pointer moves on this monitor.
     pub fn show(&mut self, monitor: Monitor, size: (u32, u32)) {
         (self.monitor, self.size) = (monitor, size);
-        (self.tracking, self.pointer) = (Tracking::default(), None);
+        self.tracking = Tracking::default();
     }
 
     /// Handles what the desktop said.
@@ -198,16 +196,16 @@ impl Emulated {
         self.with(|keyboard: &ei::Keyboard| keyboard.key(code.into(), state))
     }
 
-    /// Takes in where the desktop shows the pointer.
+    /// Takes in where the desktop shows the pointer. KDE also says that it's on no monitor when a program hides it.
     pub fn see(&mut self, pointer: Option<Pointer>) {
-        if let Some(pointer) = pointer.filter(|pointer| !pointer.is_hidden) {
-            self.tracking.see((pointer.x.into(), pointer.y.into()), Instant::now());
+        match pointer.filter(|pointer| !pointer.is_hidden) {
+            Some(pointer) => self.tracking.see((pointer.x.into(), pointer.y.into()), Instant::now()),
+            None => self.tracking.miss(Instant::now()),
         }
-        self.pointer = pointer;
     }
 
-    pub fn is_pointer_hidden(&self) -> bool {
-        self.pointer.is_some_and(|pointer| pointer.is_hidden)
+    pub fn is_pointer_held(&self) -> bool {
+        self.tracking.is_held()
     }
 
     pub fn last_used(&self) -> Option<Instant> {

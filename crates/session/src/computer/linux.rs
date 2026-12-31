@@ -145,7 +145,7 @@ pub fn is_blocked() -> bool {
 }
 
 /// How often the desktop is asked where the pointer is.
-const LOOK_EVERY: Duration = Duration::from_millis(100);
+const LOOK_EVERY: Duration = Duration::from_millis(50);
 
 /// Uses the mouse and the keyboard.
 #[derive(Default)]
@@ -153,7 +153,7 @@ pub struct Hands {
     devices: Mutex<Option<Devices>>,
     /// Instead of those, on desktops with a portal.
     emulated: Mutex<Option<Emulated>>,
-    /// Finds out whether somebody else moves the pointer, on desktops that say where it is.
+    /// Finds out who moves the pointer, on desktops that say where it is.
     watch: Mutex<Option<Arc<Watch>>>,
 }
 
@@ -238,10 +238,12 @@ impl Hands {
         });
     }
 
-    /// Whether a program hides the pointer. Only desktops with a portal tell.
+    /// Whether a program holds on to the pointer.
     pub fn is_pointer_held(&self) -> bool {
-        let emulated = self.emulated.lock().unwrap_or_else(PoisonError::into_inner);
-        emulated.as_ref().is_some_and(Emulated::is_pointer_hidden)
+        if let Some(emulated) = &*self.emulated.lock().unwrap_or_else(PoisonError::into_inner) {
+            return emulated.is_pointer_held();
+        }
+        self.watch().is_some_and(|watch| watch.tracking().is_held())
     }
 
     /// Which pointer other programs show is never told.
@@ -563,5 +565,32 @@ mod tests {
         assert_eq!(wheel(-240), (-30., Some(-2)));
         assert_eq!(wheel(30), (12., None));
         assert_eq!(wheel(0).0, 0.);
+    }
+
+    /// Start a program that locks the pointer for a few seconds, on the monitor named in `ZESTREL_MONITOR`.
+    #[test]
+    #[ignore = "needs Hyprland, a game, and nobody at the mouse"]
+    fn games_are_noticed() {
+        let name = std::env::var("ZESTREL_MONITOR").unwrap();
+        let displays = zestrel_media::displays().unwrap();
+        let display = displays.iter().find(|display| display.name == name).unwrap();
+        let hands = Hands::default();
+        hands.start(&Screens::Direct, display).unwrap();
+        let (start, mut was_held, mut changes) = (Instant::now(), false, Vec::new());
+        while start.elapsed() < Duration::from_secs(14) && changes.len() < 2 {
+            let (sin, cos) = (start.elapsed().as_secs_f64() * 3.).sin_cos();
+            // Like a viewer, which sends distances once it knows.
+            match was_held {
+                true => hands.move_by((cos * 6.) as i32, (sin * 6.) as i32),
+                false => hands.point((32768. + cos * 6000.) as u16, (32768. + sin * 6000.) as u16),
+            }
+            if hands.is_pointer_held() != was_held {
+                was_held = !was_held;
+                changes.push(start.elapsed());
+                println!("held: {was_held} after {:?}", start.elapsed());
+            }
+            std::thread::sleep(Duration::from_millis(16));
+        }
+        assert_eq!(changes.len(), 2);
     }
 }
