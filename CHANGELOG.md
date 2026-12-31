@@ -38,6 +38,10 @@ Games, and more say in who controls what.
 - On KDE Plasma, closing the window no longer quits Zestrel.
 - The latency is measured all the time, not only while you move the mouse.
 
+### Security
+
+- Signing out, and `--uninstall --purge` on Linux, also take back what you allowed in KDE.
+
 ## [0.2.0-beta.4] - 2026-12-30
 
 Portable versions leave nothing behind, and the Linux installer can remove everything.

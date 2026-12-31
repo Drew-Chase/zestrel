@@ -58,7 +58,12 @@ impl Identity {
     pub fn keep(&self, session: Option<&Session>) {
         // Whoever signs in next has to ask for it again.
         #[cfg(target_os = "linux")]
-        if session.is_none() {
+        if session.is_none()
+            && let Some(token) = permission()
+        {
+            if let Err(error) = zestrel_session::forget_permission(&token) {
+                tracing::debug!("the desktop keeps its entry: {error:#}");
+            }
             keep_permission(None);
         }
         if !self.is_kept {

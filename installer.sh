@@ -239,9 +239,24 @@ forget_secrets() {
   fi
 }
 
+# KDE keeps a list of its own of what the user allowed. Other desktops have no such entries.
+forget_permission() {
+  has busctl || return 0
+  store="org.freedesktop.impl.portal.PermissionStore"
+  store_path="/org/freedesktop/impl/portal/PermissionStore"
+  allowed="$(busctl --user call "$store" "$store_path" "$store" List s remote-desktop 2>/dev/null)" || return 0
+  for id in $(printf '%s\n' "$allowed" | tr ' ' '\n' | sed -n 's/^"\([0-9A-Za-z-]*\)"$/\1/p'); do
+    if busctl --user call "$store" "$store_path" "$store" Lookup ss remote-desktop "$id" 2>/dev/null |
+      grep -qF "\"$app_id\""; then
+      busctl --user call "$store" "$store_path" "$store" Delete ss remote-desktop "$id" >/dev/null 2>&1 || true
+    fi
+  done
+}
+
 purge() {
   # Written by the app, which names its folder like its program.
   rm -rf "${config:?}/${program:?}"
+  forget_permission
   say "If this computer is still in your list, remove it there on another one."
   if forget_secrets; then
     say "Removed $name with its settings and sign-in."

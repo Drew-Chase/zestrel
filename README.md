@@ -63,7 +63,7 @@ connects to others, and the settings say so.
 
 KDE wants to be asked. Press "Allow in KDE" in Zestrel once, then Approve in KDE's window, and leave its box ticked. All
 monitors are shared. A portable copy may have to ask again when it's started in another way, because KDE only recognizes
-installed programs. Signing out forgets the permission.
+installed programs. Signing out takes the permission back, and so does `--uninstall --purge`.
 
 - The graphics card has to encode H.264 through Vulkan.
 - If a firewall blocks incoming connections, Zestrel uses the relay. Nothing has to be opened.

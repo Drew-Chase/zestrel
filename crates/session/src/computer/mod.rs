@@ -29,7 +29,7 @@ pub use system::INJECTED;
 use system::{Awake, Hands, Screens};
 
 #[cfg(target_os = "linux")]
-pub use portal::{NeedsPermission, Permission, ask_permission};
+pub use portal::{NeedsPermission, Permission, ask_permission, forget_permission};
 
 const FPS: u32 = 60;
 const INTERVAL: Duration = Duration::from_nanos(1_000_000_000 / FPS as u64);

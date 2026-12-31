@@ -18,6 +18,7 @@ const REMOTE_DESKTOP: &str = "org.freedesktop.portal.RemoteDesktop";
 const SCREEN_CAST: &str = "org.freedesktop.portal.ScreenCast";
 const REQUEST: &str = "org.freedesktop.portal.Request";
 const SESSION: &str = "org.freedesktop.portal.Session";
+const STORE: &str = "org.freedesktop.impl.portal.PermissionStore";
 
 const KEYBOARD_AND_POINTER: u32 = 1 | 2;
 const MONITORS: u32 = 1;
@@ -96,6 +97,14 @@ impl Permission {
 pub fn ask_permission() -> Result<String> {
     let (_portal, token) = Portal::open(None, WITH_USER)?;
     token.context("the desktop won't remember it. Leave the box about restoring this ticked")
+}
+
+/// Takes the token off the desktop's own list, so nothing is left of it.
+pub fn forget_permission(token: &str) -> Result<()> {
+    let bus = Connection::session()?;
+    let path = "/org/freedesktop/impl/portal/PermissionStore";
+    bus.call_method(Some(STORE), path, Some(STORE), "Delete", &("remote-desktop", token))?;
+    Ok(())
 }
 
 /// Whether this desktop is one that is asked this way.
@@ -382,5 +391,14 @@ mod tests {
             std::thread::sleep(second / 2);
         }
         assert!(!portal.is_over());
+    }
+
+    /// The token from `ZESTREL_TOKEN` is of no use afterwards.
+    #[test]
+    #[ignore = "needs KDE, and a token"]
+    fn permissions_can_be_forgotten() {
+        let token = std::env::var("ZESTREL_TOKEN").unwrap();
+        forget_permission(&token).unwrap();
+        assert!(forget_permission(&token).is_err());
     }
 }
