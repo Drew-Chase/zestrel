@@ -18,15 +18,15 @@ use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop};
 use wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1;
 use wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::zwp_keyboard_shortcuts_inhibitor_v1::ZwpKeyboardShortcutsInhibitorV1;
-use zestrel_net::Input;
 use zestrel_session::keys;
 
-type Listener = Box<dyn Fn(Input) + Send>;
+/// Returns whether the key is wanted. Only those repeat. The app hears of all of them too.
+type Listener = Box<dyn Fn(u16, bool) -> bool + Send>;
 
 /// The app has one connection to the desktop, and it listens for as long as the app runs.
 static KEYBOARD: OnceLock<Option<Keyboard>> = OnceLock::new();
 
-/// Catches every key until it is dropped.
+/// Hears of every key until it is dropped.
 pub struct Grab {
     /// Missing if the desktop keeps its shortcuts to itself.
     inhibitor: Option<ZwpKeyboardShortcutsInhibitorV1>,
@@ -49,7 +49,12 @@ struct Surface(usize);
 
 impl Grab {
     /// `None` when the desktop isn't a Wayland one. The app's own keys have to do then.
-    pub fn new(window: &Window, listener: impl Fn(Input) + Send + 'static) -> Option<Self> {
+    /// With `takes_all` the desktop leaves its own shortcuts to the listener.
+    pub fn new(
+        window: &Window,
+        takes_all: bool,
+        listener: impl Fn(u16, bool) -> bool + Send + 'static,
+    ) -> Option<Self> {
         let RawWindowHandle::Wayland(surface) = HasWindowHandle::window_handle(window).ok()?.as_raw() else {
             return None;
         };
@@ -62,10 +67,12 @@ impl Grab {
             .as_ref()?;
         let pointer = surface.surface.as_ptr();
         *lock(&keyboard.target) = Some((Surface(pointer as usize), Box::new(listener)));
-        let inhibitor = keyboard
-            .inhibit(pointer)
+        let inhibitor = takes_all.then(|| keyboard.inhibit(pointer));
+        let inhibitor = inhibitor
+            .transpose()
             .inspect_err(|error| tracing::warn!("the desktop keeps its shortcuts: {error:#}"))
-            .ok();
+            .ok()
+            .flatten();
         Some(Self { inhibitor, keyboard })
     }
 }
@@ -184,10 +191,7 @@ impl Keys {
     /// Returns whether somebody wanted it.
     fn send(&self, key: u16, is_down: bool) -> bool {
         match &*lock(&self.target) {
-            Some((surface, listener)) if self.focused == Some(*surface) => {
-                listener(Input::Key { key, is_down });
-                true
-            }
+            Some((surface, listener)) if self.focused == Some(*surface) => listener(key, is_down),
             _ => false,
         }
     }

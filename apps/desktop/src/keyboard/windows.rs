@@ -1,6 +1,6 @@
 //! On Windows every key can be caught, also those that Windows itself would react to, such as the Windows key.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 
@@ -8,17 +8,19 @@ use gpui_kit::Window;
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VK_TO_CHAR, MAPVK_VSC_TO_VK, MapVirtualKeyW};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use zestrel_net::Input;
 use zestrel_session::{INJECTED, keys};
 
-type Listener = Box<dyn Fn(Input) + Send>;
+/// Returns whether the key is taken. This computer doesn't get it then.
+type Listener = Box<dyn Fn(u16, bool) -> bool + Send>;
 
 thread_local! {
     static LISTENER: RefCell<Option<Listener>> = const { RefCell::new(None) };
+    static TAKES_ALL: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Catches every key until it is dropped.
+/// Hears of every key first, until it is dropped.
 pub struct Grab {
     thread: u32,
     handle: Option<JoinHandle<()>>,
@@ -26,11 +28,12 @@ pub struct Grab {
 
 impl Grab {
     /// `None` when Windows doesn't allow it.
-    pub fn new(_: &Window, listener: impl Fn(Input) + Send + 'static) -> Option<Self> {
+    pub fn new(_: &Window, takes_all: bool, listener: impl Fn(u16, bool) -> bool + Send + 'static) -> Option<Self> {
         let (started, has_started) = mpsc::channel();
         // Windows waits for this thread with every key, so it does nothing else.
         let handle = thread::Builder::new().name("keyboard".to_owned()).spawn(move || {
             LISTENER.set(Some(Box::new(listener)));
+            TAKES_ALL.set(takes_all);
             let module = unsafe { GetModuleHandleW(None) }.ok().map(Into::into);
             let hook = match unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(on_key), module, 0) } {
                 Ok(hook) => hook,
@@ -80,16 +83,25 @@ unsafe extern "system" fn on_key(code: i32, kind: WPARAM, data: LPARAM) -> LRESU
 fn is_caught(key: &KBDLLHOOKSTRUCT, is_down: bool) -> bool {
     // Windows makes up a control key when AltGr is pressed. The other computer does the same.
     if key.scanCode > 0xFF {
-        return true;
+        return TAKES_ALL.get();
     }
     let is_extended = key.flags.0 & LLKHF_EXTENDED.0 != 0;
     let Some(key) = keys::from_windows(key.scanCode, is_extended).filter(|key| !keys::is_volume(*key)) else {
         return false;
     };
-    LISTENER.with_borrow(|listener| {
-        if let Some(listener) = listener {
-            listener(Input::Key { key, is_down });
-        }
-    });
-    true
+    LISTENER.with_borrow(|listener| listener.as_ref().is_some_and(|listener| listener(key, is_down)))
+}
+
+/// What a key types without any other, in the language of the user's keyboard.
+pub fn letter(key: u16) -> Option<char> {
+    let (scan, is_extended) = keys::to_windows(key)?;
+    if is_extended {
+        return None;
+    }
+    let letter = unsafe {
+        let code = MapVirtualKeyW(scan.into(), MAPVK_VSC_TO_VK);
+        // The highest bit says that the next key changes this one.
+        MapVirtualKeyW(code, MAPVK_VK_TO_CHAR) & 0x7FFF_FFFF
+    };
+    char::from_u32(letter).filter(|letter| !letter.is_control() && !letter.is_whitespace())
 }

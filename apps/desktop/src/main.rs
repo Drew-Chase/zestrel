@@ -22,6 +22,7 @@ mod security;
 mod session;
 mod settings;
 mod shell;
+mod shortcut_settings;
 mod shortcuts;
 mod sign_in;
 #[cfg(windows)]

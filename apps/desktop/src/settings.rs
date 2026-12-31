@@ -10,6 +10,7 @@ use zestrel_protocol::Control;
 use zestrel_session::Rules;
 
 use crate::identity;
+use crate::shortcuts::Shortcuts;
 
 /// What the user chose, kept as JSON. Unknown or damaged files fall back to the defaults.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,6 +36,7 @@ pub struct Settings {
     /// How loud other computers are here, in percent.
     pub volume: u8,
     pub is_muted: bool,
+    pub shortcuts: Shortcuts,
 }
 
 impl Default for Settings {
@@ -53,6 +55,7 @@ impl Default for Settings {
             shows_info: false,
             volume: 100,
             is_muted: false,
+            shortcuts: Shortcuts::default(),
         }
     }
 }

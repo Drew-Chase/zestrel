@@ -5,3 +5,5 @@
 mod system;
 
 pub use system::Grab;
+#[cfg(windows)]
+pub use system::letter;

@@ -7,6 +7,7 @@ use gpui_kit::{
     Window, div, img, prelude::FluentBuilder, px, rgba, svg, transparent_black,
 };
 
+use tokio::sync::watch;
 use uuid::Uuid;
 use zestrel_brand::NAME;
 
@@ -15,6 +16,8 @@ use crate::account::Account;
 use crate::background;
 use crate::identity::Identity;
 use crate::settings::Settings;
+use crate::shortcut_settings::Recording;
+use crate::shortcuts::Shortcuts;
 use crate::{MIN_SIZE, START_SIZE, assets, theme, window_options};
 
 /// Above this width everything has room to breathe.
@@ -57,6 +60,9 @@ pub struct Shell {
     pub(crate) identity: Option<Identity>,
     /// Windows that show other computers.
     pub(crate) sessions: HashMap<Uuid, AnyWindowHandle>,
+    /// For the windows of sessions.
+    pub(crate) shortcuts: watch::Sender<Shortcuts>,
+    pub(crate) recording: Option<Recording>,
     pub(crate) has_indicator: bool,
     /// How the user wants to see the current guest. The next one starts over.
     pub(crate) banner: crate::indicator::Banner,
@@ -105,6 +111,7 @@ pub fn start(#[cfg(not(target_os = "macos"))] claim: background::Claim, cx: &mut
         shell.update(cx, |shell, _| {
             if matches!(shell.window, MainWindow::Open(window) if window.window_id() == closed) {
                 shell.window = MainWindow::Closed;
+                shell.recording = None;
                 shell.empty_window();
             }
         });
@@ -177,6 +184,8 @@ impl Shell {
         Self {
             page: Page::Computers,
             has_system_frame: settings.system_window_frame,
+            shortcuts: watch::Sender::new(settings.shortcuts),
+            recording: None,
             settings,
             account: Account::Opening,
             identity: None,
@@ -234,6 +243,7 @@ impl Shell {
     pub(crate) fn open(&mut self, page: Page, cx: &mut Context<Self>) {
         self.page = page;
         self.choosing = None;
+        self.recording = None;
         self.forget_problem();
         #[cfg(windows)]
         self.look_for_system_host();

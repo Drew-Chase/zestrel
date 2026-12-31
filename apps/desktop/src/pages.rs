@@ -161,6 +161,7 @@ impl Shell {
                     cx,
                 ))
             })
+            .child(self.shortcut_card(cx))
             .child(switch(
                 "Use the system's window frame",
                 format!("Applies the next time you open {NAME}").into(),

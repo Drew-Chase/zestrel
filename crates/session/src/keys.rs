@@ -86,6 +86,12 @@ pub fn from_name(name: &str) -> Option<u16> {
         .map(|key| key.0)
 }
 
+/// The name of a key in America, if it has one.
+pub fn name(key: u16) -> Option<&'static str> {
+    let name = KEYS.iter().find(|known| known.0 == key)?.2;
+    (!name.is_empty()).then_some(name)
+}
+
 /// The scan code for making Windows believe that a key was pressed, and whether it is an extended one.
 pub fn to_windows(key: u16) -> Option<(u16, bool)> {
     let scan = KEYS.iter().find(|known| known.0 == key)?.1;

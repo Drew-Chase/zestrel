@@ -21,13 +21,14 @@ Games, and more say in who controls what.
 - The Info button, or Ctrl+Alt+Shift+I, shows how a session is going: a graph of the latency, the data going each way,
   resolutions, pictures per second, losses and graphics cards.
 - Sound: you hear the other computer, with volume and mute in the bar of the session. Its owner can turn that off.
+- The settings let you choose other keys for the shortcuts during a session.
 - "Disconnect" in the menu of the icon beside the clock.
 
 ### Changed
 
 - The sign that shows who is connected can be made small, or hidden until the next connection.
 - Closing the window keeps Zestrel running beside the clock on every computer. The settings can turn that off.
-- Ctrl+Alt+Shift+K gives mouse and keyboard back on Windows too.
+- Ctrl+Alt+Shift+K gives mouse and keyboard back on Windows too, also while a game holds on to the pointer.
 - Friends with a limit can only connect to computers that have this version or a newer one.
 
 ### Fixed

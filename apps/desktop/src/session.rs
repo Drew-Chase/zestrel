@@ -12,6 +12,7 @@ use gpui_kit::{
     canvas, div, point, prelude::FluentBuilder, px, rgb, size,
 };
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+use tokio::sync::watch;
 use uuid::Uuid;
 use zestrel_media::placed;
 use zestrel_net::{Cursor, Input, MouseButton as Button, Screen as Monitor};
@@ -25,7 +26,9 @@ use crate::modes;
 use crate::online::Line;
 use crate::settings::Settings;
 use crate::shell::Shell;
-use crate::shortcuts::{self, Shortcut};
+#[cfg(not(target_os = "macos"))]
+use crate::shortcuts::{Finder, Found};
+use crate::shortcuts::{Keys, Shortcut, Shortcuts};
 use crate::video::{self, Screen};
 use crate::window_frame::{self, Framed, title_bar};
 use crate::{theme, window_options};
@@ -79,6 +82,9 @@ pub struct SessionWindow {
     scrolled: Point<f32>,
     #[cfg(not(target_os = "macos"))]
     grab: Option<crate::keyboard::Grab>,
+    /// The other computer gets every key, and this one none.
+    #[cfg(not(target_os = "macos"))]
+    sends_keys: bool,
     /// The user took mouse and keyboard back, to reach this desktop's own shortcuts.
     is_keyboard_here: bool,
     /// Holds on to the pointer for a program that does the same over there.
@@ -106,6 +112,8 @@ pub struct SessionWindow {
     open: Option<Choice>,
     shows_info: bool,
     history: History,
+    /// Which keys the user chose for them.
+    keys: watch::Receiver<Shortcuts>,
     shortcuts: UnboundedSender<Shortcut>,
     /// Whether the other computer can do what Ctrl+Alt+Del does.
     takes_attention: bool,
@@ -131,14 +139,14 @@ impl Shell {
         let line = online.line.clone();
         let is_system_frame = self.settings.system_window_frame;
         let settings = self.settings.clone();
-        let shell = cx.weak_entity();
+        let owner = (cx.weak_entity(), self.shortcuts.subscribe());
         let options = WindowOptions {
             // People also watch a computer while they work on this one.
             inactive_frame_interval: None,
             ..window_options(&name, START_SIZE, MIN_SIZE, is_system_frame, cx)
         };
         let opening = gpui_kit::open_window(options, cx, move |window, cx| {
-            cx.new(|cx| SessionWindow::new(shell, device, name.into(), line, &settings, window, cx))
+            cx.new(|cx| SessionWindow::new(owner, device, name.into(), line, &settings, window, cx))
         });
         cx.spawn(async move |this, cx| match opening.await {
             Ok((window, _)) => {
@@ -173,7 +181,7 @@ gpui_kit::actions!(zestrel, [CloseSession]);
 
 impl SessionWindow {
     fn new(
-        shell: WeakEntity<Shell>,
+        (shell, keys): (WeakEntity<Shell>, watch::Receiver<Shortcuts>),
         device: Uuid,
         name: SharedString,
         line: Line,
@@ -222,7 +230,7 @@ impl SessionWindow {
         let own_window = window.window_handle();
         let this = cx.weak_entity();
         // Before any shortcut of the app gets the key.
-        let keys = cx.intercept_keystrokes(move |event, window, cx| {
+        let strokes = cx.intercept_keystrokes(move |event, window, cx| {
             if window.window_handle() != own_window {
                 return;
             }
@@ -257,6 +265,8 @@ impl SessionWindow {
             scrolled: Point::default(),
             #[cfg(not(target_os = "macos"))]
             grab: None,
+            #[cfg(not(target_os = "macos"))]
+            sends_keys: false,
             is_keyboard_here: false,
             #[cfg(not(target_os = "macos"))]
             lock: None,
@@ -274,6 +284,7 @@ impl SessionWindow {
             open: None,
             shows_info,
             history: History::default(),
+            keys,
             shortcuts,
             takes_attention: false,
             is_bar_wanted: false,
@@ -283,7 +294,7 @@ impl SessionWindow {
             _pictures,
             _clock,
             _shortcuts,
-            _subscriptions: vec![keys, activation],
+            _subscriptions: vec![strokes, activation],
         };
         this.start(window, cx);
         this
@@ -484,27 +495,26 @@ impl SessionWindow {
         let has_keyboard = has_focus && self.uses().keyboard;
         #[cfg(not(target_os = "macos"))]
         {
-            match (has_keyboard, &self.grab, &self.visit) {
-                (true, None, Some(visit)) => {
-                    let (sender, shortcuts) = (visit.sender(), self.shortcuts.clone());
-                    let finder = std::sync::Mutex::new(shortcuts::Finder::default());
-                    self.grab = crate::keyboard::Grab::new(window, move |input| {
-                        if let Input::Key { key, is_down } = input {
-                            let mut finder = finder.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                            match finder.look(key, is_down) {
-                                shortcuts::Found::Nothing => {}
-                                shortcuts::Found::Rest => return,
-                                shortcuts::Found::Shortcut(shortcut) => {
-                                    let _ = shortcuts.send(shortcut);
-                                    return;
-                                }
-                            }
+            // Without the keyboard, it still finds the shortcuts, also while the pointer is locked.
+            if self.grab.is_some() && (!has_focus || self.sends_keys != has_keyboard) {
+                self.grab = None;
+            }
+            if let Some(visit) = self.visit.as_ref().filter(|_| has_focus && self.grab.is_none()) {
+                let (sender, shortcuts) = (visit.sender(), self.shortcuts.clone());
+                let finder = std::sync::Mutex::new(Finder::new(*self.keys.borrow()));
+                self.sends_keys = has_keyboard;
+                self.grab = crate::keyboard::Grab::new(window, has_keyboard, move |key, is_down| {
+                    let mut finder = finder.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    match finder.look(key, is_down) {
+                        Found::Nothing if !has_keyboard => return false,
+                        Found::Nothing => sender.act(Input::Key { key, is_down }),
+                        Found::Rest => {}
+                        Found::Shortcut(shortcut) => {
+                            let _ = shortcuts.send(shortcut);
                         }
-                        sender.act(input);
-                    });
-                }
-                (false, Some(_), _) => self.grab = None,
-                _ => {}
+                    }
+                    true
+                });
             }
             let is_locked =
                 has_focus && self.uses().mouse && self.takes_distances && self.is_over_video && self.wants_lock();
@@ -525,7 +535,7 @@ impl SessionWindow {
         }
     }
 
-    /// Whether keys go to the other computer before the app hears of them.
+    /// Whether keys come straight from the keyboard, and shortcuts with them.
     fn has_grab(&self) -> bool {
         #[cfg(not(target_os = "macos"))]
         return self.grab.is_some();
@@ -543,11 +553,12 @@ impl SessionWindow {
         if !self.is_live() {
             return false;
         }
+        let shortcut = Keys::from_name(name, modifiers).and_then(|keys| self.keys.borrow().find(keys));
         if self.has_grab() {
-            // The other computer already has it, so the app must not react as well.
-            return true;
+            // Whoever listens there already has it, so the app must not react as well.
+            return shortcut.is_some() || self.uses().keyboard;
         }
-        if let Some(shortcut) = shortcuts::from_name(name, modifiers) {
+        if let Some(shortcut) = shortcut {
             self.obey(shortcut, window, cx);
             return true;
         }
@@ -789,23 +800,27 @@ impl SessionWindow {
     }
 
     /// The most important thing to know right now.
-    fn hint(&self) -> Option<&'static str> {
+    fn hint(&self) -> Option<SharedString> {
         let uses = self.uses();
         let waits = Control {
             mouse: uses.mouse && !self.left_over.mouse,
             keyboard: uses.keyboard && !self.left_over.keyboard,
         };
-        Some(match waits {
+        let free = self.keys.borrow().keys(Shortcut::Free).label();
+        let text = match waits {
             _ if self.is_keyboard_here => "Click the picture to go on over there",
             Control { keyboard: true, .. } => "Paused while someone uses the mouse there",
             Control { mouse: true, .. } => "Your mouse is paused while someone uses the one there",
-            _ if self.has_lock() => "Ctrl+Alt+Shift+K frees the mouse",
+            _ if self.has_lock() => return Some(format!("{free} gives your mouse back").into()),
             _ if self.allowed == Control::NOTHING => "The owner lets you watch",
             _ if !self.allowed.keyboard => "The owner lets you use the mouse",
             _ if !self.allowed.mouse => "The owner lets you use the keyboard",
-            _ if cfg!(target_os = "linux") && uses.keyboard => "Ctrl+Alt+Shift+K frees the keyboard",
+            _ if cfg!(target_os = "linux") && uses.keyboard => {
+                return Some(format!("{free} gives your keyboard back").into());
+            }
             _ => return None,
-        })
+        };
+        Some(text.into())
     }
 
     /// Asks for sound, or for silence.

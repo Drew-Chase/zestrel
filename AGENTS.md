@@ -94,7 +94,8 @@ Key facts:
   `virtual-keyboard`, and `check()` there decides whether a computer can host. The visitor always sees an arrow.
 - **Viewing from Linux:** `apps/desktop/src/keyboard/linux.rs` listens on GPUI's own Wayland connection, so it gets keys
   by place, and asks the desktop with `keyboard-shortcuts-inhibit` to leave its shortcuts alone. It repeats held keys
-  itself, because Windows hosts need that. Ctrl+Alt+Shift+K frees the keyboard until the picture is clicked. Tried on
+  itself, because Windows hosts need that. A shortcut frees keyboard and pointer until the picture is clicked. The
+  user can change it (`shortcuts.rs`), so a `Grab` listens in every mode, but only takes all keys if they are sent. Tried on
   Hyprland with a Windows host.
 - **Bad networks:** `crates/net/src/rate.rs` only slows down when the video itself fills the network and packets wait for
   two rounds, and returns to what worked before. Measure with `slow_network.rs`, which also simulates Wi-Fi. While keys
